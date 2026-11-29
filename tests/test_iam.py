@@ -1,8 +1,10 @@
 import datetime as dt
+import json
 
 from conftest import REGION
 
 from aws_audit.checks import iam as iam_checks
+from aws_audit.models import Severity
 
 
 def _later(days):
@@ -125,3 +127,60 @@ def test_inactive_user_uses_latest_activity(aws, monkeypatch):
     issues = list(iam_checks.inactive_users(FakeSession(), REGION))
     assert [i.resource for i in issues] == ["ops"]
     assert "200 days" in issues[0].message
+
+
+ADMIN = "arn:aws:iam::aws:policy/AdministratorAccess"
+IAM_FULL = "arn:aws:iam::aws:policy/IAMFullAccess"
+READ_ONLY = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+
+
+def test_admin_user_with_access_key_is_critical(aws_managed_policies):
+    aws = aws_managed_policies
+    iam = aws.client("iam", region_name=REGION)
+    _user_with_key(aws, "tracker-bot")
+    iam.attach_user_policy(UserName="tracker-bot", PolicyArn=IAM_FULL)
+    iam.create_user(UserName="auditor")
+    iam.attach_user_policy(UserName="auditor", PolicyArn=READ_ONLY)
+
+    issues = list(iam_checks.users_with_admin_access(aws, REGION))
+    assert [(i.resource, i.severity) for i in issues] == [("tracker-bot", Severity.CRITICAL)]
+    assert "IAMFullAccess attached" in issues[0].message
+
+
+def test_admin_via_group_and_inline(aws_managed_policies):
+    aws = aws_managed_policies
+    iam = aws.client("iam", region_name=REGION)
+    iam.create_group(GroupName="admins")
+    iam.attach_group_policy(GroupName="admins", PolicyArn=ADMIN)
+    iam.create_user(UserName="carol")
+    iam.add_user_to_group(GroupName="admins", UserName="carol")
+    iam.create_user(UserName="dave")
+    iam.put_user_policy(
+        UserName="dave",
+        PolicyName="everything",
+        PolicyDocument=json.dumps(
+            {
+                "Version": "2012-10-17",
+                "Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}],
+            }
+        ),
+    )
+
+    issues = {i.resource: i for i in iam_checks.users_with_admin_access(aws, REGION)}
+    assert set(issues) == {"carol", "dave"}
+    assert issues["carol"].severity is None
+    assert "AdministratorAccess via group admins" in issues["carol"].message
+    assert "inline policy everything" in issues["dave"].message
+
+
+def test_grants_admin_ignores_scoped_and_deny():
+    scoped = {
+        "Statement": [{"Effect": "Allow", "Action": "iam:*", "Resource": "arn:aws:iam::1:role/x"}]
+    }
+    deny = {"Statement": {"Effect": "Deny", "Action": "*", "Resource": "*"}}
+    iam_all = {
+        "Statement": [{"Effect": "Allow", "Action": ["s3:Get*", "iam:*"], "Resource": ["*"]}]
+    }
+    assert not iam_checks._grants_admin(scoped)
+    assert not iam_checks._grants_admin(deny)
+    assert iam_checks._grants_admin(iam_all)

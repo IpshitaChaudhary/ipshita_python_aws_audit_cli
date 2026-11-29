@@ -21,3 +21,13 @@ def fake_credentials(monkeypatch):
 def aws():
     with mock_aws():
         yield boto3.Session(region_name=REGION)
+
+
+@pytest.fixture
+def aws_managed_policies():
+    """Like `aws`, with AWS managed policies (AdministratorAccess, ...) loaded.
+
+    Off by default in moto because loading them is slow.
+    """
+    with mock_aws(config={"iam": {"load_aws_managed_policies": True}}):
+        yield boto3.Session(region_name=REGION)
