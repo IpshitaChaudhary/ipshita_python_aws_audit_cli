@@ -49,3 +49,29 @@ def test_never_used_key(aws, monkeypatch):
     issues = list(iam_checks.unused_access_keys(aws, REGION))
     assert [i.resource for i in issues] == [f"report-bot/{key[-4:]}"]
     assert "never used" in issues[0].message
+
+
+def test_console_user_without_mfa(aws):
+    iam = aws.client("iam", region_name=REGION)
+    iam.create_user(UserName="alice")
+    iam.create_login_profile(UserName="alice", Password="Not-a-real-pw-123!")
+    iam.create_user(UserName="ci-bot")
+    iam.create_access_key(UserName="ci-bot")
+
+    issues = list(iam_checks.users_without_mfa(aws, REGION))
+    assert [i.resource for i in issues] == ["alice"]
+
+
+def test_console_user_with_mfa_passes(aws):
+    iam = aws.client("iam", region_name=REGION)
+    iam.create_user(UserName="bob")
+    iam.create_login_profile(UserName="bob", Password="Not-a-real-pw-123!")
+    device = iam.create_virtual_mfa_device(VirtualMFADeviceName="bob")["VirtualMFADevice"]
+    iam.enable_mfa_device(
+        UserName="bob",
+        SerialNumber=device["SerialNumber"],
+        AuthenticationCode1="123456",
+        AuthenticationCode2="654321",
+    )
+
+    assert list(iam_checks.users_without_mfa(aws, REGION)) == []
