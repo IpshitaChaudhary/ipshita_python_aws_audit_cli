@@ -149,3 +149,81 @@ def inactive_users(session: boto3.Session, region: str) -> Iterator[Issue]:
                 )
         elif (age := (_now() - user["CreateDate"]).days) > USER_INACTIVE_DAYS:
             yield Issue(name, f"has console or key access but never used it in {age} days")
+
+
+ADMIN_MANAGED_POLICIES = {
+    "arn:aws:iam::aws:policy/AdministratorAccess": "AdministratorAccess",
+    "arn:aws:iam::aws:policy/IAMFullAccess": "IAMFullAccess",
+}
+
+
+def _grants_admin(document: dict) -> bool:
+    """True if a policy allows every action, or every IAM action, on every resource."""
+    statements = document.get("Statement", [])
+    if isinstance(statements, dict):
+        statements = [statements]
+    for st in statements:
+        if st.get("Effect") != "Allow":
+            continue
+        actions = st.get("Action", [])
+        resources = st.get("Resource", [])
+        actions = [actions] if isinstance(actions, str) else actions
+        resources = [resources] if isinstance(resources, str) else resources
+        if "*" in resources and any(a in ("*", "iam:*") for a in actions):
+            return True
+    return False
+
+
+def _admin_grants(iam, user_name: str) -> list[str]:
+    found = [
+        f"{ADMIN_MANAGED_POLICIES[p['PolicyArn']]} attached"
+        for p in iam.list_attached_user_policies(UserName=user_name)["AttachedPolicies"]
+        if p["PolicyArn"] in ADMIN_MANAGED_POLICIES
+    ]
+    for policy in iam.list_user_policies(UserName=user_name)["PolicyNames"]:
+        doc = iam.get_user_policy(UserName=user_name, PolicyName=policy)["PolicyDocument"]
+        if _grants_admin(doc):
+            found.append(f"inline policy {policy}")
+    for group in iam.list_groups_for_user(UserName=user_name)["Groups"]:
+        gname = group["GroupName"]
+        for p in iam.list_attached_group_policies(GroupName=gname)["AttachedPolicies"]:
+            if p["PolicyArn"] in ADMIN_MANAGED_POLICIES:
+                found.append(f"{ADMIN_MANAGED_POLICIES[p['PolicyArn']]} via group {gname}")
+        for policy in iam.list_group_policies(GroupName=gname)["PolicyNames"]:
+            doc = iam.get_group_policy(GroupName=gname, PolicyName=policy)["PolicyDocument"]
+            if _grants_admin(doc):
+                found.append(f"inline policy {policy} via group {gname}")
+    return found
+
+
+@check(
+    "iam.user-admin-access",
+    "IAM users do not hold admin or IAM-write access directly",
+    Severity.HIGH,
+    scope="global",
+)
+def users_with_admin_access(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """Admin on a user is a standing credential; prefer roles assumed with MFA.
+
+    Worst case is critical: a user with an active access key and the power to
+    change IAM, because one leaked key can create new admins.
+    """
+    iam = session.client("iam", region_name=region)
+    for user in _users(iam):
+        name = user["UserName"]
+        grants = _admin_grants(iam, name)
+        if not grants:
+            continue
+        has_key = any(
+            k["Status"] == "Active"
+            for k in iam.list_access_keys(UserName=name)["AccessKeyMetadata"]
+        )
+        if has_key:
+            yield Issue(
+                name,
+                f"active access key with admin/IAM-write access ({'; '.join(grants)}); "
+                "a leaked key can create new admins",
+                Severity.CRITICAL,
+            )
+        else:
+            yield Issue(name, f"admin/IAM-write access on the user ({'; '.join(grants)})")
