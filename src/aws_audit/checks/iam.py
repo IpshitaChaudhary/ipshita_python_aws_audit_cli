@@ -74,3 +74,35 @@ def unused_access_keys(session: boto3.Session, region: str) -> Iterator[Issue]:
                 f"{user}/{key['AccessKeyId'][-4:]}",
                 f"active access key last used {idle} days ago; deactivate or delete it",
             )
+
+
+def _users(iam) -> Iterator[dict]:
+    for page in iam.get_paginator("list_users").paginate():
+        yield from page["Users"]
+
+
+def _has_console_password(iam, user_name: str) -> bool:
+    try:
+        iam.get_login_profile(UserName=user_name)
+    except iam.exceptions.NoSuchEntityException:
+        return False
+    return True
+
+
+@check(
+    "iam.user-no-mfa",
+    "IAM users who can sign in to the console have MFA",
+    Severity.HIGH,
+    scope="global",
+)
+def users_without_mfa(session: boto3.Session, region: str) -> Iterator[Issue]:
+    iam = session.client("iam", region_name=region)
+    for user in _users(iam):
+        name = user["UserName"]
+        if not _has_console_password(iam, name):
+            continue
+        if not iam.list_mfa_devices(UserName=name)["MFADevices"]:
+            yield Issue(
+                name,
+                "console password set but no MFA device; a leaked password is enough to sign in",
+            )
