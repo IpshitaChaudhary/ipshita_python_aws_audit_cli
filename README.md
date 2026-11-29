@@ -30,6 +30,9 @@ so it is safe to run against production.
 | `iam.root-mfa` | critical | global | root user without MFA |
 | `iam.access-key-old` | medium | global | active access keys older than 90 days |
 | `iam.access-key-unused` | medium | global | active access keys unused for 90 days (or never used) |
+| `iam.user-no-mfa` | high | global | users with a console password but no MFA device |
+| `iam.user-inactive` | medium | global | users who can still sign in (password or active key) but have not for 90 days: leftover access after someone leaves |
+| `iam.user-admin-access` | high | global | users with AdministratorAccess / IAMFullAccess (direct, via group or inline `*`); **critical** if the user also has an active access key |
 
 Run `aws-audit list-checks` for the current list.
 
@@ -116,7 +119,9 @@ The AWS managed policy `SecurityAudit` covers every check. The exact calls are:
 `config:DescribeConfigurationRecorderStatus`, `rds:DescribeDBInstances`, `iam:GetAccountSummary`, `iam:ListUsers`,
 `iam:ListAccessKeys`, `iam:GetAccessKeyLastUsed`, `lambda:ListFunctions`, `lambda:ListAliases`, `lambda:GetFunctionUrlConfig`,
 `elasticloadbalancing:DescribeLoadBalancers`, `elasticloadbalancing:DescribeListeners`, `logs:DescribeLogGroups`,
-`ec2:DescribeSnapshots`, `ec2:DescribeSnapshotAttribute`, `kms:ListKeys`, `kms:DescribeKey`, `kms:GetKeyRotationStatus`.
+`ec2:DescribeSnapshots`, `ec2:DescribeSnapshotAttribute`, `kms:ListKeys`, `kms:DescribeKey`, `kms:GetKeyRotationStatus`, `iam:GetLoginProfile`,
+`iam:ListMFADevices`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy`,
+`iam:ListGroupsForUser`, `iam:ListAttachedGroupPolicies`, `iam:ListGroupPolicies`, `iam:GetGroupPolicy`.
 
 ## Development
 

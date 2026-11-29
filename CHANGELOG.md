@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `iam.user-no-mfa` (high): console users without an MFA device.
+- `iam.user-inactive` (medium): users who can still sign in but have not for 90 days,
+  the usual leftover access when someone leaves.
+- `iam.user-admin-access` (high): users holding AdministratorAccess or IAMFullAccess
+  directly, through a group or an inline `*` policy; critical when the user also has an
+  active access key, since a leaked key could create new admins.
+
 ## 0.4.0 - 2026-11-25
 
 ### Added
