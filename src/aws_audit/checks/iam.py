@@ -12,6 +12,7 @@ from aws_audit.registry import check
 
 KEY_MAX_AGE_DAYS = 90
 KEY_UNUSED_DAYS = 90
+USER_INACTIVE_DAYS = 90
 
 
 def _now() -> dt.datetime:
@@ -106,3 +107,45 @@ def users_without_mfa(session: boto3.Session, region: str) -> Iterator[Issue]:
                 name,
                 "console password set but no MFA device; a leaked password is enough to sign in",
             )
+
+
+@check(
+    "iam.user-inactive",
+    f"IAM users with console or key access were active in the last {USER_INACTIVE_DAYS} days",
+    Severity.MEDIUM,
+    scope="global",
+)
+def inactive_users(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """Leftover access: someone left, the user stayed.
+
+    Activity is the latest console sign-in or access-key use. Users with neither a
+    console password nor an active key cannot sign in, so they are skipped.
+    """
+    iam = session.client("iam", region_name=region)
+    for user in _users(iam):
+        name = user["UserName"]
+        console = _has_console_password(iam, name)
+        keys = [
+            k
+            for k in iam.list_access_keys(UserName=name)["AccessKeyMetadata"]
+            if k["Status"] == "Active"
+        ]
+        if not console and not keys:
+            continue
+        seen = [user.get("PasswordLastUsed")] + [
+            iam.get_access_key_last_used(AccessKeyId=k["AccessKeyId"])["AccessKeyLastUsed"].get(
+                "LastUsedDate"
+            )
+            for k in keys
+        ]
+        seen = [d for d in seen if d]
+        if seen:
+            idle = (_now() - max(seen)).days
+            if idle > USER_INACTIVE_DAYS:
+                yield Issue(
+                    name,
+                    f"no console sign-in or key use for {idle} days; "
+                    "if the person or job is gone, remove the access",
+                )
+        elif (age := (_now() - user["CreateDate"]).days) > USER_INACTIVE_DAYS:
+            yield Issue(name, f"has console or key access but never used it in {age} days")

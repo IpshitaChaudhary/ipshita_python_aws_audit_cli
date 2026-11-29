@@ -75,3 +75,53 @@ def test_console_user_with_mfa_passes(aws):
     )
 
     assert list(iam_checks.users_without_mfa(aws, REGION)) == []
+
+
+def test_inactive_user_with_console_access(aws, monkeypatch):
+    iam = aws.client("iam", region_name=REGION)
+    iam.create_user(UserName="former-employee")
+    iam.create_login_profile(UserName="former-employee", Password="Not-a-real-pw-123!")
+    iam.create_user(UserName="no-access")
+    assert list(iam_checks.inactive_users(aws, REGION)) == []
+
+    monkeypatch.setattr(iam_checks, "_now", _later(100))
+    issues = list(iam_checks.inactive_users(aws, REGION))
+    assert [i.resource for i in issues] == ["former-employee"]
+    assert "never used it in 100 days" in issues[0].message
+
+
+def test_inactive_user_uses_latest_activity(aws, monkeypatch):
+    now = dt.datetime.now(dt.timezone.utc)
+    users = [
+        {
+            "UserName": "ops",
+            "CreateDate": now - dt.timedelta(days=400),
+            "PasswordLastUsed": now - dt.timedelta(days=200),
+        },
+        {
+            "UserName": "dev",
+            "CreateDate": now - dt.timedelta(days=400),
+            "PasswordLastUsed": now - dt.timedelta(days=5),
+        },
+    ]
+
+    class FakeIam:
+        class exceptions:
+            NoSuchEntityException = KeyError
+
+        def get_paginator(self, _):
+            return type("P", (), {"paginate": lambda self: [{"Users": users}]})()
+
+        def get_login_profile(self, UserName):
+            return {}
+
+        def list_access_keys(self, UserName):
+            return {"AccessKeyMetadata": []}
+
+    class FakeSession:
+        def client(self, *_args, **_kwargs):
+            return FakeIam()
+
+    issues = list(iam_checks.inactive_users(FakeSession(), REGION))
+    assert [i.resource for i in issues] == ["ops"]
+    assert "200 days" in issues[0].message
