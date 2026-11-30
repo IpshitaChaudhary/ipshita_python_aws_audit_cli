@@ -8,7 +8,7 @@ from aws_audit.cli import main
 from aws_audit.models import Issue, Severity
 from aws_audit.output import render_json, render_markdown, render_sarif, render_table
 from aws_audit.registry import Check
-from aws_audit.runner import run_scan
+from aws_audit.runner import merge_results, run_scan
 
 
 def _fake(check_id, severity=Severity.MEDIUM, scope="regional", issues=(), error=None):
@@ -136,3 +136,17 @@ def test_cli_list_checks_and_bad_input(capsys):
     assert "CHECK" in capsys.readouterr().out
     assert main(["scan", "--region", "eu-west-1", "--fail-on", "urgent"]) == 2
     assert main(["scan", "--region", "eu-west-1", "--check", "nope"]) == 2
+
+
+def test_runner_labels_account_and_merge_sorts_across_accounts():
+    checks = [_fake("r.one", issues=[("vol", "bad")])]
+    dev = run_scan(None, ["eu-west-1"], checks, account="111111111111")
+    prod = run_scan(None, ["eu-west-1"], checks, account="222222222222")
+    merged = merge_results([prod, dev])
+    assert [f.account for f in merged.findings] == ["111111111111", "222222222222"]
+    assert merged.findings[0].to_dict()["account"] == "111111111111"
+
+
+def test_single_account_dict_has_no_account_key():
+    result = run_scan(None, ["eu-west-1"], [_fake("r.one", issues=[("vol", "bad")])])
+    assert "account" not in result.findings[0].to_dict()

@@ -27,7 +27,10 @@ def enabled_regions(session: boto3.Session) -> list[str]:
     return sorted(r["RegionName"] for r in regions)
 
 
-def run_scan(session: boto3.Session, regions: Iterable[str], checks: Iterable[Check]) -> ScanResult:
+def run_scan(
+    session: boto3.Session, regions: Iterable[str], checks: Iterable[Check], account: str = ""
+) -> ScanResult:
+    """Run `checks` in `regions` of one account; `account` labels every finding."""
     regions = list(regions)
     if not regions:
         raise ValueError("at least one region is required")
@@ -46,9 +49,24 @@ def run_scan(session: boto3.Session, regions: Iterable[str], checks: Iterable[Ch
                             region=target,
                             resource=issue.resource,
                             message=issue.message,
+                            account=account,
                         )
                     )
             except (ClientError, BotoCoreError) as exc:
-                result.errors.append(CheckError(chk.id, target, str(exc)))
-    result.findings.sort(key=lambda f: (-f.severity, f.check_id, f.region, f.resource))
+                result.errors.append(CheckError(chk.id, target, str(exc), account))
+    result.findings.sort(key=_order)
     return result
+
+
+def _order(f: Finding) -> tuple:
+    return (-f.severity, f.check_id, f.account, f.region, f.resource)
+
+
+def merge_results(results: Iterable[ScanResult]) -> ScanResult:
+    """Combine per-account scans into one report, worst findings first."""
+    merged = ScanResult()
+    for r in results:
+        merged.findings += r.findings
+        merged.errors += r.errors
+    merged.findings.sort(key=_order)
+    return merged

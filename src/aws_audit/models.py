@@ -45,15 +45,19 @@ class Finding:
     region: str
     resource: str
     message: str
+    account: str = ""
 
     def to_dict(self) -> dict[str, str]:
-        return {
+        data = {
             "check_id": self.check_id,
             "severity": str(self.severity),
             "region": self.region,
             "resource": self.resource,
             "message": self.message,
         }
+        if self.account:
+            data["account"] = self.account
+        return data
 
 
 @dataclass(frozen=True)
@@ -63,3 +67,4 @@ class CheckError:
     check_id: str
     region: str
     error: str
+    account: str = ""
