@@ -25,18 +25,32 @@ def render_checks(checks: list[Check]) -> str:
     return _table(["check", "severity", "scope", "title"], rows)
 
 
+def _has_accounts(result: ScanResult) -> bool:
+    """Multi-account scans label findings; single-account output stays as it was."""
+    return any(f.account for f in result.findings) or any(e.account for e in result.errors)
+
+
+def _where(item) -> str:
+    return f"{item.account} {item.region}" if item.account else item.region
+
+
 def render_table(result: ScanResult) -> str:
     parts = []
+    multi = _has_accounts(result)
     if result.findings:
         rows = [
-            [str(f.severity), f.check_id, f.region, f.resource, f.message] for f in result.findings
+            [str(f.severity), f.check_id]
+            + ([f.account] if multi else [])
+            + [f.region, f.resource, f.message]
+            for f in result.findings
         ]
-        parts.append(_table(["severity", "check", "region", "resource", "message"], rows))
+        headers = ["severity", "check"] + (["account"] if multi else []) + ["region", "resource"]
+        parts.append(_table(headers + ["message"], rows))
     else:
         parts.append("No findings.")
     if result.errors:
         parts.append("\nChecks that could not run:")
-        parts += [f"  {e.check_id} [{e.region}]: {e.error}" for e in result.errors]
+        parts += [f"  {e.check_id} [{_where(e)}]: {e.error}" for e in result.errors]
     counts: dict[str, int] = {}
     for f in result.findings:
         counts[str(f.severity)] = counts.get(str(f.severity), 0) + 1
@@ -66,26 +80,31 @@ def render_markdown(result: ScanResult) -> str:
 
     Findings are sorted worst first so the top of the table is what matters.
     """
-    findings = sorted(result.findings, key=lambda f: (-f.severity, f.check_id, f.resource))
+    findings = sorted(
+        result.findings, key=lambda f: (-f.severity, f.check_id, f.account, f.resource)
+    )
+    multi = _has_accounts(result)
     counts: dict[str, int] = {}
     for f in findings:
         counts[str(f.severity)] = counts.get(str(f.severity), 0) + 1
     summary = ", ".join(f"{n} {s}" for s, n in counts.items()) or "no findings"
     lines = ["## aws-audit results", "", f"**{len(findings)} finding(s):** {summary}", ""]
     if findings:
+        account_head, account_rule = ("| Account ", "|---") if multi else ("", "")
         lines += [
-            "| Severity | Check | Region | Resource | Message |",
-            "|---|---|---|---|---|",
+            f"| Severity | Check {account_head}| Region | Resource | Message |",
+            f"|---|---{account_rule}|---|---|---|",
         ]
         lines += [
-            f"| {f.severity} | `{f.check_id}` | {f.region} | {_md_cell(f.resource)} "
-            f"| {_md_cell(f.message)} |"
+            f"| {f.severity} | `{f.check_id}` "
+            + (f"| {f.account} " if multi else "")
+            + f"| {f.region} | {_md_cell(f.resource)} | {_md_cell(f.message)} |"
             for f in findings
         ]
     if result.errors:
         title = f"{len(result.errors)} check(s) could not run"
         lines += ["", f"<details><summary>{title}</summary>", ""]
-        lines += [f"- `{e.check_id}` [{e.region}]: {_md_cell(e.error)}" for e in result.errors]
+        lines += [f"- `{e.check_id}` [{_where(e)}]: {_md_cell(e.error)}" for e in result.errors]
         lines += ["", "</details>"]
     return "\n".join(lines)
 
@@ -118,6 +137,7 @@ def render_sarif(result: ScanResult) -> str:
     Each finding points at a pseudo path aws/<region>/<check>, and carries a
     fingerprint of check + region + resource, so the same problem on the same
     resource stays one alert across daily runs and closes when it is fixed.
+    Multi-account scans add the account to both, so dev and prod stay apart.
     """
     known = {c.id: c for c in all_checks()}
     rule_ids = sorted({f.check_id for f in result.findings})
@@ -139,7 +159,9 @@ def render_sarif(result: ScanResult) -> str:
         )
     results = []
     for f in result.findings:
-        key = f"{f.check_id}|{f.region}|{f.resource}"
+        # account only when set, so single-account fingerprints never change
+        key = f"{f.check_id}|{f.region}|{f.resource}" + (f"|{f.account}" if f.account else "")
+        path = f"{f.account}/{f.region}/{f.check_id}" if f.account else f"{f.region}/{f.check_id}"
         results.append(
             {
                 "ruleId": f.check_id,
@@ -149,7 +171,7 @@ def render_sarif(result: ScanResult) -> str:
                 "locations": [
                     {
                         "physicalLocation": {
-                            "artifactLocation": {"uri": _sarif_uri(f"{f.region}/{f.check_id}")},
+                            "artifactLocation": {"uri": _sarif_uri(path)},
                             "region": {"startLine": 1},
                         },
                         "logicalLocations": [
@@ -164,7 +186,7 @@ def render_sarif(result: ScanResult) -> str:
             }
         )
     notifications = [
-        {"level": "warning", "message": {"text": f"{e.check_id} [{e.region}]: {e.error}"}}
+        {"level": "warning", "message": {"text": f"{e.check_id} [{_where(e)}]: {e.error}"}}
         for e in result.errors
     ]
     run = {

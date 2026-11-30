@@ -1,3 +1,4 @@
+import hashlib
 import json
 
 import pytest
@@ -208,3 +209,40 @@ def test_cli_single_profile_failure_is_usage_error(monkeypatch, capsys):
     monkeypatch.setattr(cli.boto3, "Session", _FakeSession)
     assert main(["scan", "--profile", "gone"]) == 2
     assert "gone" in capsys.readouterr().err
+
+
+def _two_accounts():
+    checks = [_fake("r.one", issues=[("vol-1", "bad")])]
+    return merge_results(
+        [
+            run_scan(None, ["eu-west-1"], checks, account="111111111111"),
+            run_scan(None, ["eu-west-1"], checks, account="222222222222"),
+        ]
+    )
+
+
+def test_outputs_show_account_only_for_multi_account_scans():
+    single = run_scan(None, ["eu-west-1"], [_fake("r.one", issues=[("vol-1", "bad")])])
+    assert "ACCOUNT" not in render_table(single)
+    assert "Account" not in render_markdown(single)
+
+    multi = _two_accounts()
+    table = render_table(multi)
+    assert "ACCOUNT" in table and "111111111111" in table and "222222222222" in table
+    md = render_markdown(multi)
+    assert "| Severity | Check | Account | Region |" in md
+    assert "| `r.one` | 111111111111 | eu-west-1 |" in md
+
+
+def test_sarif_keeps_accounts_apart_and_single_account_stable():
+    single = json.loads(
+        render_sarif(run_scan(None, ["eu-west-1"], [_fake("r.one", issues=[("vol-1", "bad")])]))
+    )
+    single_fp = single["runs"][0]["results"][0]["partialFingerprints"]["awsAuditFinding/v1"]
+    assert single_fp == hashlib.sha256(b"r.one|eu-west-1|vol-1-eu-west-1").hexdigest()
+
+    results = json.loads(render_sarif(_two_accounts()))["runs"][0]["results"]
+    fps = {r["partialFingerprints"]["awsAuditFinding/v1"] for r in results}
+    uris = [r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] for r in results]
+    assert len(fps) == 2
+    assert uris == ["aws/111111111111/eu-west-1/r.one", "aws/222222222222/eu-west-1/r.one"]
