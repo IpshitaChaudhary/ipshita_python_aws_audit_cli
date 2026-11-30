@@ -150,3 +150,61 @@ def test_runner_labels_account_and_merge_sorts_across_accounts():
 def test_single_account_dict_has_no_account_key():
     result = run_scan(None, ["eu-west-1"], [_fake("r.one", issues=[("vol", "bad")])])
     assert "account" not in result.findings[0].to_dict()
+
+
+class _FakeSts:
+    def __init__(self, account):
+        self.account = account
+
+    def get_caller_identity(self):
+        return {"Account": self.account}
+
+
+class _FakeSession:
+    ACCOUNTS = {"dev": "111111111111", "prod": "222222222222"}
+
+    def __init__(self, profile_name=None):
+        from botocore.exceptions import ProfileNotFound
+
+        if profile_name not in self.ACCOUNTS:
+            raise ProfileNotFound(profile=profile_name)
+        self.account = self.ACCOUNTS[profile_name]
+        self.region_name = "eu-west-1"
+
+    def client(self, service, region_name=None):
+        return _FakeSts(self.account)
+
+
+def test_cli_scans_several_profiles(monkeypatch, capsys):
+    import aws_audit.cli as cli
+
+    monkeypatch.setattr(cli.boto3, "Session", _FakeSession)
+    monkeypatch.setattr(cli, "select_checks", lambda *_: [_fake("r.one", issues=[("vol", "bad")])])
+    code = main(
+        [
+            "scan",
+            "--profile",
+            "dev",
+            "--profile",
+            "prod",
+            "--profile",
+            "gone",
+            "--format",
+            "json",
+            "--fail-on",
+            "none",
+        ]
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert [f["account"] for f in out["findings"]] == ["111111111111", "222222222222"]
+    assert out["errors"][0]["check_id"] == "credentials"
+    assert out["errors"][0]["account"] == "profile:gone"
+
+
+def test_cli_single_profile_failure_is_usage_error(monkeypatch, capsys):
+    import aws_audit.cli as cli
+
+    monkeypatch.setattr(cli.boto3, "Session", _FakeSession)
+    assert main(["scan", "--profile", "gone"]) == 2
+    assert "gone" in capsys.readouterr().err
