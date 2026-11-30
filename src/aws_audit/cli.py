@@ -10,7 +10,7 @@ import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
 from aws_audit import __version__
-from aws_audit.models import Severity
+from aws_audit.models import CheckError, Severity
 from aws_audit.output import (
     render_checks,
     render_json,
@@ -19,7 +19,7 @@ from aws_audit.output import (
     render_table,
 )
 from aws_audit.registry import all_checks, select_checks
-from aws_audit.runner import ScanResult, enabled_regions, run_scan
+from aws_audit.runner import ScanResult, enabled_regions, merge_results, run_scan
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -36,7 +36,14 @@ def _build_parser() -> argparse.ArgumentParser:
     sub.add_parser("list-checks", help="show every available check")
 
     scan = sub.add_parser("scan", help="run checks against an account")
-    scan.add_argument("--profile", help="AWS named profile (default: normal boto3 lookup)")
+    scan.add_argument(
+        "--profile",
+        action="append",
+        dest="profiles",
+        metavar="PROFILE",
+        help="AWS named profile; repeat to scan several accounts in one run "
+        "(default: normal boto3 lookup)",
+    )
     where = scan.add_mutually_exclusive_group()
     where.add_argument(
         "--region",
@@ -85,19 +92,38 @@ def _scan(args: argparse.Namespace) -> int:
         print(f"aws-audit: {exc}", file=sys.stderr)
         return EXIT_USAGE
 
-    try:
-        session = boto3.Session(profile_name=args.profile)
-        if args.all_regions:
-            regions = enabled_regions(session)
-        else:
-            regions = args.regions or ([session.region_name] if session.region_name else [])
-        if not regions:
-            print("aws-audit: no region set; pass --region or --all-regions", file=sys.stderr)
-            return EXIT_USAGE
-        result = run_scan(session, regions, checks)
-    except (ClientError, BotoCoreError) as exc:
-        print(f"aws-audit: {exc}", file=sys.stderr)
-        return EXIT_USAGE
+    profiles = args.profiles or [None]
+    multi = len(profiles) > 1
+    results = []
+    for profile in profiles:
+        try:
+            session = boto3.Session(profile_name=profile)
+            if args.all_regions:
+                regions = enabled_regions(session)
+            else:
+                regions = args.regions or ([session.region_name] if session.region_name else [])
+            if not regions:
+                print(
+                    f"aws-audit: no region set for profile {profile or 'default'}; "
+                    "pass --region or --all-regions",
+                    file=sys.stderr,
+                )
+                return EXIT_USAGE
+            account = ""
+            if multi:
+                sts = session.client("sts", region_name=regions[0])
+                account = sts.get_caller_identity()["Account"]
+            results.append(run_scan(session, regions, checks, account=account))
+        except (ClientError, BotoCoreError) as exc:
+            if not multi:
+                print(f"aws-audit: {exc}", file=sys.stderr)
+                return EXIT_USAGE
+            # one broken profile must not hide the other accounts' findings
+            label = f"profile:{profile}"
+            results.append(
+                ScanResult(errors=[CheckError("credentials", "global", str(exc), label)])
+            )
+    result = merge_results(results)
 
     shown = ScanResult([f for f in result.findings if f.severity >= min_severity], result.errors)
     hidden = len(result.findings) - len(shown.findings)

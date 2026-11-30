@@ -49,7 +49,9 @@ def render_json(result: ScanResult) -> str:
     payload = {
         "findings": [f.to_dict() for f in result.findings],
         "errors": [
-            {"check_id": e.check_id, "region": e.region, "error": e.error} for e in result.errors
+            {"check_id": e.check_id, "region": e.region, "error": e.error}
+            | ({"account": e.account} if e.account else {})
+            for e in result.errors
         ],
     }
     return json.dumps(payload, indent=2)
