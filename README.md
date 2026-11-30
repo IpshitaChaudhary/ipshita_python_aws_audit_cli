@@ -71,7 +71,28 @@ aws-audit scan --all-regions --format markdown >> "$GITHUB_STEP_SUMMARY"
 
 # SARIF 2.1.0, for GitHub code scanning
 aws-audit scan --all-regions --format sarif --fail-on none > aws-audit.sarif
+
+# several accounts in one report (one --profile per account)
+aws-audit scan --profile dev --profile staging --profile prod --all-regions
 ```
+
+### Scanning several accounts
+
+Repeat `--profile` to audit several accounts in one run. Each profile is scanned with its
+own default region (or the `--region` / `--all-regions` you pass) and every finding is
+labelled with the account id, so the report shows which account a problem is in:
+
+```text
+SEVERITY  CHECK                  ACCOUNT       REGION      RESOURCE     MESSAGE
+critical  iam.user-admin-access  222222222222  global      ci-deployer  active access key with admin/IAM-write access ...
+high      iam.user-no-mfa        111111111111  global      alice        console password set but no MFA device ...
+```
+
+- A profile that cannot authenticate shows up as a `credentials` error for that profile;
+  the other accounts are still scanned.
+- `--fail-on` looks at findings from every account.
+- In SARIF the account is part of the alert path and fingerprint, so the same issue in two
+  accounts is two alerts. With a single profile the output is unchanged.
 
 Markdown output sorts findings worst first. For a ready-made daily scan using GitHub OIDC and a
 read-only role, see [`examples/github-actions-scheduled-scan.yml`](examples/github-actions-scheduled-scan.yml).

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Repeatable `--profile` to scan several accounts in one run. Findings and errors carry the
+  account id; table, Markdown and SARIF show it, JSON adds an `account` field.
+- A profile that cannot authenticate is reported as a `credentials` error instead of
+  stopping the scan of the other accounts.
+
 ## 0.5.0 - 2026-11-29
 
 ### Added
