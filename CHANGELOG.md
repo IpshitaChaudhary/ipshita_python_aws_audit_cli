@@ -1,14 +1,6 @@
 # Changelog
 
-## Unreleased
-
-### Added
-- Repeatable `--profile` to scan several accounts in one run. Findings and errors carry the
-  account id; table, Markdown and SARIF show it, JSON adds an `account` field.
-- A profile that cannot authenticate is reported as a `credentials` error instead of
-  stopping the scan of the other accounts.
-
-## 0.5.0 - 2026-11-29
+## 0.5.0 - 2026-11-30
 
 ### Added
 - `iam.user-no-mfa` (high): console users without an MFA device.
@@ -17,6 +9,10 @@
 - `iam.user-admin-access` (high): users holding AdministratorAccess or IAMFullAccess
   directly, through a group or an inline `*` policy; critical when the user also has an
   active access key, since a leaked key could create new admins.
+- Repeatable `--profile` to scan several accounts in one run. Findings and errors carry the
+  account id; table, Markdown and SARIF show it, JSON adds an `account` field.
+- A profile that cannot authenticate is reported as a `credentials` error instead of
+  stopping the scan of the other accounts.
 
 ## 0.4.0 - 2026-11-25
 
