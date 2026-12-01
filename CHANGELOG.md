@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `autoscaling.scaling-suspended` (medium): Auto Scaling groups with scaling processes
+  suspended, and Application Auto Scaling targets (ECS services, DynamoDB tables, RDS,
+  ...) with scale-in, scale-out or scheduled scaling suspended. Catches scale-in that was
+  paused for a traffic peak and never resumed.
+- `ec2.shared-key-pair` (medium): a key pair launched on 3 or more live instances, which
+  works like a shared password and has to be rotated everywhere when someone leaves.
+
 ## 0.5.0 - 2026-11-30
 
 ### Added

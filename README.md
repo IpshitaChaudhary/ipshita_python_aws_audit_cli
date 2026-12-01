@@ -17,6 +17,7 @@ so it is safe to run against production.
 | `ec2.unattached-eip` | low | region | Elastic IPs not attached to anything (billed while idle) |
 | `ec2.unattached-volume` | low | region | EBS volumes in `available` state (billed while idle) |
 | `ec2.snapshot-public` | critical | region | EBS snapshots any AWS account can restore |
+| `ec2.shared-key-pair` | medium | region | one key pair launched on 3+ instances: a shared login that is hard to revoke when someone leaves |
 | `ec2.sg-admin-port-open` | high | region | SSH, RDP or database ports open to `0.0.0.0/0` or `::/0`; **critical** for all-traffic rules |
 | `cloudtrail.region-not-logged` | high | region | no trail, or no *logging* trail, covers the region |
 | `config.recorder-off` | medium | region | AWS Config recorder missing or stopped |
@@ -26,6 +27,7 @@ so it is safe to run against production.
 | `lambda.public-url` | high | region | function or alias URLs with `AuthType NONE` (anyone can invoke) |
 | `elbv2.http-not-redirected` | medium | region | ALB HTTP listeners that serve traffic instead of redirecting to HTTPS |
 | `kms.rotation-disabled` | medium | region | customer-managed symmetric KMS keys without automatic rotation |
+| `autoscaling.scaling-suspended` | medium | region | Auto Scaling groups or ECS/DynamoDB/RDS scaling targets left with scale-in (or scale-out) paused, e.g. after a sale |
 | `logs.no-retention` | low | region | CloudWatch log groups that never expire (shows GiB stored) |
 | `iam.root-mfa` | critical | global | root user without MFA |
 | `iam.access-key-old` | medium | global | active access keys older than 90 days |
@@ -142,7 +144,8 @@ The AWS managed policy `SecurityAudit` covers every check. The exact calls are:
 `elasticloadbalancing:DescribeLoadBalancers`, `elasticloadbalancing:DescribeListeners`, `logs:DescribeLogGroups`,
 `ec2:DescribeSnapshots`, `ec2:DescribeSnapshotAttribute`, `kms:ListKeys`, `kms:DescribeKey`, `kms:GetKeyRotationStatus`, `iam:GetLoginProfile`,
 `iam:ListMFADevices`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy`,
-`iam:ListGroupsForUser`, `iam:ListAttachedGroupPolicies`, `iam:ListGroupPolicies`, `iam:GetGroupPolicy`.
+`iam:ListGroupsForUser`, `iam:ListAttachedGroupPolicies`, `iam:ListGroupPolicies`, `iam:GetGroupPolicy`,
+`autoscaling:DescribeAutoScalingGroups`, `application-autoscaling:DescribeScalableTargets`.
 
 ## Development
 
