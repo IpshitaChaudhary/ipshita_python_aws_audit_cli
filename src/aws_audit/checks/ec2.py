@@ -161,3 +161,43 @@ def public_snapshots(session: boto3.Session, region: str) -> Iterator[Issue]:
                     f"{snap['VolumeSize']} GiB snapshot can be restored by any AWS account; "
                     "remove the public permission",
                 )
+
+
+# How many live instances one key pair may open before it counts as "shared".
+SHARED_KEY_PAIR_MIN_INSTANCES = 3
+
+
+@check(
+    "ec2.shared-key-pair",
+    "One SSH key pair does not open many instances",
+    Severity.MEDIUM,
+)
+def shared_key_pairs(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """A key pair launched on many instances is a shared password for all of them.
+
+    Everyone who ever got the .pem can still log in everywhere, and removing one
+    person's access means replacing the key on every instance. Per-person users,
+    EC2 Instance Connect or SSM Session Manager avoid that.
+    """
+    ec2 = session.client("ec2", region_name=region)
+    by_key: dict[str, list[str]] = {}
+    pages = ec2.get_paginator("describe_instances").paginate(
+        Filters=[{"Name": "instance-state-name", "Values": _LIVE_STATES}]
+    )
+    for page in pages:
+        for reservation in page["Reservations"]:
+            for inst in reservation["Instances"]:
+                if inst.get("KeyName"):
+                    label = _name(inst.get("Tags")) or inst["InstanceId"]
+                    by_key.setdefault(inst["KeyName"], []).append(label)
+    for key, instances in sorted(by_key.items()):
+        if len(instances) < SHARED_KEY_PAIR_MIN_INSTANCES:
+            continue
+        shown = ", ".join(sorted(instances)[:5])
+        more = f" and {len(instances) - 5} more" if len(instances) > 5 else ""
+        yield Issue(
+            f"key-pair/{key}",
+            f"launched on {len(instances)} instances ({shown}{more}); anyone holding this "
+            "private key can log in to all of them, and revoking one person means "
+            "rotating it everywhere",
+        )

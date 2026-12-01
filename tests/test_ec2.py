@@ -233,3 +233,45 @@ def test_public_snapshots(aws):
 
     assert [i.resource for i in issues] == [f"{public} (db)"]
     assert "any AWS account" in issues[0].message
+
+
+def test_shared_key_pairs(aws):
+    from aws_audit.checks.ec2 import shared_key_pairs
+
+    ec2 = aws.client("ec2", region_name=REGION)
+    for key in ("team-key", "solo-key"):
+        ec2.create_key_pair(KeyName=key)
+    for n in range(6):
+        ec2.run_instances(
+            ImageId=AMI,
+            MinCount=1,
+            MaxCount=1,
+            KeyName="team-key",
+            TagSpecifications=[
+                {"ResourceType": "instance", "Tags": [{"Key": "Name", "Value": f"web-{n}"}]}
+            ],
+        )
+    ec2.run_instances(ImageId=AMI, MinCount=1, MaxCount=1, KeyName="solo-key")
+    _instance(ec2, "no-key")  # launched without a key pair: never counted
+
+    issues = list(shared_key_pairs(aws, REGION))
+    assert [i.resource for i in issues] == ["key-pair/team-key"]
+    assert issues[0].message.startswith(
+        "launched on 6 instances (web-0, web-1, web-2, web-3, web-4 and 1 more)"
+    )
+
+
+def test_shared_key_pair_ignores_terminated(aws):
+    from aws_audit.checks.ec2 import shared_key_pairs
+
+    ec2 = aws.client("ec2", region_name=REGION)
+    ec2.create_key_pair(KeyName="old-key")
+    ids = [
+        i["InstanceId"]
+        for i in ec2.run_instances(ImageId=AMI, MinCount=3, MaxCount=3, KeyName="old-key")[
+            "Instances"
+        ]
+    ]
+    assert len(list(shared_key_pairs(aws, REGION))) == 1
+    ec2.terminate_instances(InstanceIds=ids[:1])
+    assert list(shared_key_pairs(aws, REGION)) == []
