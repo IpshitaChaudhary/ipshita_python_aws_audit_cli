@@ -2,6 +2,7 @@
 
 from aws_audit.checks import (  # noqa: F401
     autoscaling,
+    cloudfront,
     ec2,
     elbv2,
     iam,

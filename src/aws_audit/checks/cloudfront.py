@@ -1,0 +1,47 @@
+"""CloudFront checks."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import boto3
+
+from aws_audit.models import Issue, Severity
+from aws_audit.registry import check
+
+# What each OriginProtocolPolicy means for the CloudFront -> origin hop.
+_PLAIN_HTTP = {
+    "http-only": "always over plain HTTP",
+    "match-viewer": "over plain HTTP whenever the visitor uses HTTP",
+}
+
+
+@check(
+    "cloudfront.origin-not-https",
+    "CloudFront talks to custom origins over HTTPS",
+    Severity.MEDIUM,
+    scope="global",
+)
+def origin_not_https(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """HTTPS to the visitor does not mean HTTPS to the origin.
+
+    With a custom origin set to http-only (or match-viewer), pages, cookies and
+    form posts travel unencrypted between CloudFront and the server, even though
+    the browser shows a padlock. S3 origins are not affected.
+    """
+    cf = session.client("cloudfront", region_name="us-east-1")  # global service
+    for page in cf.get_paginator("list_distributions").paginate():
+        for dist in (page.get("DistributionList") or {}).get("Items") or []:
+            weak = []
+            for origin in dist["Origins"]["Items"]:
+                policy = (origin.get("CustomOriginConfig") or {}).get("OriginProtocolPolicy")
+                if policy in _PLAIN_HTTP:
+                    weak.append(f"{origin['DomainName']} ({_PLAIN_HTTP[policy]})")
+            if not weak:
+                continue
+            aliases = (dist.get("Aliases") or {}).get("Items") or []
+            label = f"{dist['Id']} ({aliases[0]})" if aliases else dist["Id"]
+            yield Issue(
+                label,
+                f"origin traffic is not encrypted: {'; '.join(weak)}",
+            )
