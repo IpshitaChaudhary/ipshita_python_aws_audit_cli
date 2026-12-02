@@ -25,9 +25,11 @@ so it is safe to run against production.
 | `rds.storage-unencrypted` | high | region | RDS instances without storage encryption |
 | `lambda.deprecated-runtime` | medium | region | functions on runtimes AWS no longer patches (python3.8, nodejs16.x, go1.x, ...) |
 | `lambda.public-url` | high | region | function or alias URLs with `AuthType NONE` (anyone can invoke) |
+| `cloudfront.origin-not-https` | medium | global | distributions whose custom origins use `http-only` or `match-viewer` (unencrypted CloudFront-to-origin traffic) |
 | `elbv2.http-not-redirected` | medium | region | ALB HTTP listeners that serve traffic instead of redirecting to HTTPS |
 | `kms.rotation-disabled` | medium | region | customer-managed symmetric KMS keys without automatic rotation |
 | `autoscaling.scaling-suspended` | medium | region | Auto Scaling groups or ECS/DynamoDB/RDS scaling targets left with scale-in (or scale-out) paused, e.g. after a sale |
+| `sns.subscription-pending` | medium | region | SNS subscriptions never confirmed; **high** when nobody on the topic is confirmed (alarms reach no one) |
 | `logs.no-retention` | low | region | CloudWatch log groups that never expire (shows GiB stored) |
 | `iam.root-mfa` | critical | global | root user without MFA |
 | `iam.access-key-old` | medium | global | active access keys older than 90 days |
@@ -145,7 +147,8 @@ The AWS managed policy `SecurityAudit` covers every check. The exact calls are:
 `ec2:DescribeSnapshots`, `ec2:DescribeSnapshotAttribute`, `kms:ListKeys`, `kms:DescribeKey`, `kms:GetKeyRotationStatus`, `iam:GetLoginProfile`,
 `iam:ListMFADevices`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy`,
 `iam:ListGroupsForUser`, `iam:ListAttachedGroupPolicies`, `iam:ListGroupPolicies`, `iam:GetGroupPolicy`,
-`autoscaling:DescribeAutoScalingGroups`, `application-autoscaling:DescribeScalableTargets`.
+`autoscaling:DescribeAutoScalingGroups`, `application-autoscaling:DescribeScalableTargets`,
+`sns:ListSubscriptions`, `cloudfront:ListDistributions`.
 
 ## Development
 
