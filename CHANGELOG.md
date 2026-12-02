@@ -9,6 +9,11 @@
   paused for a traffic peak and never resumed.
 - `ec2.shared-key-pair` (medium): a key pair launched on 3 or more live instances, which
   works like a shared password and has to be rotated everywhere when someone leaves.
+- `sns.subscription-pending` (medium, high when a topic has no confirmed subscriber): email/SMS
+  subscriptions still in PendingConfirmation, so alarm notifications reach nobody. Endpoints are
+  never printed.
+- `cloudfront.origin-not-https` (medium, global): custom origins reached over plain HTTP
+  (`http-only` or `match-viewer`), even though visitors see HTTPS.
 
 ## 0.5.0 - 2026-11-30
 
