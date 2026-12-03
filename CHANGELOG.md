@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 - 2026-12-03
+
+Four checks found in real operations work: scaling left paused after a traffic peak, a
+shared SSH key pair, alert subscriptions nobody confirmed, and CloudFront origins reached over
+plain HTTP. 27 checks in total.
 
 ### Added
 - `autoscaling.scaling-suspended` (medium): Auto Scaling groups with scaling processes
