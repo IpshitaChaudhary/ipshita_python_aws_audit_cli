@@ -13,4 +13,5 @@ from aws_audit.checks import (  # noqa: F401
     rds,
     s3,
     sns,
+    sqs,
 )
