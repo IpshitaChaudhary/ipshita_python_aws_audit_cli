@@ -30,6 +30,8 @@ so it is safe to run against production.
 | `kms.rotation-disabled` | medium | region | customer-managed symmetric KMS keys without automatic rotation |
 | `autoscaling.scaling-suspended` | medium | region | Auto Scaling groups or ECS/DynamoDB/RDS scaling targets left with scale-in (or scale-out) paused, e.g. after a sale |
 | `sns.subscription-pending` | medium | region | SNS subscriptions never confirmed; **high** when nobody on the topic is confirmed (alarms reach no one) |
+| `sqs.no-dead-letter-queue` | medium | region | queues with no redrive policy (poison messages retried until they expire); **high** when the configured DLQ was deleted |
+| `ecs.agent-disconnected` | high | region | ACTIVE ECS container instances whose agent lost contact: no tasks can be placed or stopped there |
 | `logs.no-retention` | low | region | CloudWatch log groups that never expire (shows GiB stored) |
 | `iam.root-mfa` | critical | global | root user without MFA |
 | `iam.access-key-old` | medium | global | active access keys older than 90 days |
