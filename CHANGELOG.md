@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `sqs.no-dead-letter-queue` (medium, high when the DLQ no longer exists): queues with no
+  redrive policy, so a message the consumer can never process is retried after every
+  visibility timeout and hits the downstream system each time. Queues that are another
+  queue's DLQ are skipped.
+- `ecs.agent-disconnected` (high): ACTIVE container instances whose ECS agent is not
+  connected. ECS cannot place or stop tasks on them, and a rolling deploy can wait on them.
+
 ## 0.6.0 - 2026-12-03
 
 Four checks found in real operations work: scaling left paused after a traffic peak, a
