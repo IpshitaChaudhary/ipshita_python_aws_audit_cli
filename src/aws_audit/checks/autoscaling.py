@@ -89,3 +89,60 @@ def scaling_suspended(session: boto3.Session, region: str) -> Iterator[Issue]:
             if "scale-out" in paused:
                 msg += "; it cannot grow under load"
             yield Issue(f"{namespace}/{target['ResourceId']}", msg)
+
+
+def _template_spec(group: dict) -> dict | None:
+    """The launch template an ASG launches from, directly or via a mixed instances policy."""
+    if group.get("LaunchTemplate"):
+        return group["LaunchTemplate"]
+    mixed = group.get("MixedInstancesPolicy") or {}
+    return (mixed.get("LaunchTemplate") or {}).get("LaunchTemplateSpecification")
+
+
+@check(
+    "autoscaling.launch-template-imdsv1",
+    "Auto Scaling launch templates require IMDSv2",
+    Severity.HIGH,
+)
+def launch_template_imdsv1(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """ASGs whose launch template still allows IMDSv1.
+
+    Fixing running instances one by one (ec2.imdsv2-not-required) does not
+    stick: the next scale-out or instance refresh launches from the template
+    again, with IMDSv1 back on. The template is the place to fix it.
+    """
+    asg = session.client("autoscaling", region_name=region)
+    ec2 = session.client("ec2", region_name=region)
+    cache: dict[tuple[str, str], dict | None] = {}
+    for page in asg.get_paginator("describe_auto_scaling_groups").paginate():
+        for group in page["AutoScalingGroups"]:
+            spec = _template_spec(group)
+            if not spec:
+                continue  # launch configurations are deprecated and out of scope here
+            ident = spec.get("LaunchTemplateId") or spec.get("LaunchTemplateName")
+            version = spec.get("Version") or "$Default"
+            key = (ident, version)
+            if key not in cache:
+                by = "LaunchTemplateId" if spec.get("LaunchTemplateId") else "LaunchTemplateName"
+                try:
+                    versions = ec2.describe_launch_template_versions(
+                        **{by: ident}, Versions=[version]
+                    )["LaunchTemplateVersions"]
+                except ClientError as err:
+                    code = err.response["Error"]["Code"]
+                    if not code.startswith("InvalidLaunchTemplate"):
+                        raise
+                    versions = []
+                cache[key] = versions[0] if versions else None
+            lt = cache[key]
+            if lt is None:
+                continue
+            opts = lt.get("LaunchTemplateData", {}).get("MetadataOptions") or {}
+            if opts.get("HttpEndpoint") == "disabled" or opts.get("HttpTokens") == "required":
+                continue
+            yield Issue(
+                f"asg/{group['AutoScalingGroupName']}",
+                f"launch template {lt.get('LaunchTemplateName', ident)} "
+                f"(version {lt.get('VersionNumber', version)}) allows IMDSv1; every new "
+                "instance starts without the IMDSv2 requirement",
+            )
