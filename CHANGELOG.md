@@ -9,6 +9,11 @@
   queue's DLQ are skipped.
 - `ecs.agent-disconnected` (high): ACTIVE container instances whose ECS agent is not
   connected. ECS cannot place or stop tasks on them, and a rolling deploy can wait on them.
+- `autoscaling.launch-template-imdsv1` (high): ASGs (including mixed instances policies)
+  whose launch template version allows IMDSv1. Fixing running instances does not stick
+  when the next scale-out launches from the same template.
+- `ecs.no-circuit-breaker` (medium): ECS-controller services with the deployment circuit
+  breaker off, or on without rollback. CodeDeploy/external services are skipped.
 
 ## 0.6.0 - 2026-12-03
 
