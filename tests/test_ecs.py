@@ -2,7 +2,7 @@ import json
 
 from conftest import REGION
 
-from aws_audit.checks.ecs import agent_disconnected
+from aws_audit.checks.ecs import agent_disconnected, no_circuit_breaker
 
 CLUSTER = f"arn:aws:ecs:{REGION}:123456789012:cluster/web"
 
@@ -82,3 +82,61 @@ def test_connected_instances_are_fine(aws):
 
 def test_no_clusters(aws):
     assert list(agent_disconnected(aws, REGION)) == []
+
+
+class _ServiceStub:
+    """moto drops deploymentCircuitBreaker, so serve describe_services directly."""
+
+    def __init__(self, services):
+        self.services = services
+
+    def client(self, service, region_name):
+        return self
+
+    def get_paginator(self, operation):
+        return self
+
+    def paginate(self, **kwargs):
+        if not kwargs:
+            return [{"clusterArns": [CLUSTER]}]
+        return [{"serviceArns": [s["serviceName"] for s in self.services]}]
+
+    def describe_services(self, cluster, services):
+        return {"services": [s for s in self.services if s["serviceName"] in services]}
+
+
+def _svc(name, breaker=None, controller="ECS", status="ACTIVE"):
+    svc = {"serviceName": name, "status": status, "deploymentController": {"type": controller}}
+    if breaker is not None:
+        svc["deploymentConfiguration"] = {"deploymentCircuitBreaker": breaker}
+    return svc
+
+
+def test_services_without_rollback_are_flagged():
+    stub = _ServiceStub(
+        [
+            _svc("none"),
+            _svc("stop-only", {"enable": True, "rollback": False}),
+            _svc("good", {"enable": True, "rollback": True}),
+            _svc("bluegreen", controller="CODE_DEPLOY"),
+            _svc("old", status="DRAINING"),
+        ]
+    )
+    issues = {i.resource: i.message for i in no_circuit_breaker(stub, REGION)}
+    assert set(issues) == {"ecs/web/none", "ecs/web/stop-only"}
+    assert "circuit breaker is off" in issues["ecs/web/none"]
+    assert "does not roll back" in issues["ecs/web/stop-only"]
+
+
+def test_moto_service_without_breaker(aws):
+    ecs = aws.client("ecs", region_name=REGION)
+    ecs.create_cluster(clusterName="web")
+    ecs.register_task_definition(
+        family="app", containerDefinitions=[{"name": "app", "image": "nginx", "memory": 128}]
+    )
+    ecs.create_service(cluster="web", serviceName="api", taskDefinition="app", desiredCount=0)
+    assert [i.resource for i in no_circuit_breaker(aws, REGION)] == ["ecs/web/api"]
+
+
+def test_no_services(aws):
+    assert list(no_circuit_breaker(aws, REGION)) == []
