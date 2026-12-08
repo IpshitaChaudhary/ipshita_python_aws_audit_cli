@@ -14,6 +14,11 @@
   when the next scale-out launches from the same template.
 - `ecs.no-circuit-breaker` (medium): ECS-controller services with the deployment circuit
   breaker off, or on without rollback. CodeDeploy/external services are skipped.
+- `cloudfront.viewer-http-allowed` (medium, global): distributions where the default or
+  any path behavior uses `allow-all`, so an http:// visit is served unencrypted instead of
+  redirected. Checked per behavior, because a path added later can differ from the default.
+- `ecs.single-task-service` (medium): ACTIVE replica services with a desired count of 1.
+  A host retirement or task crash takes the service down until a replacement is healthy.
 
 ## 0.6.0 - 2026-12-03
 
