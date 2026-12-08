@@ -26,6 +26,7 @@ so it is safe to run against production.
 | `lambda.deprecated-runtime` | medium | region | functions on runtimes AWS no longer patches (python3.8, nodejs16.x, go1.x, ...) |
 | `lambda.public-url` | high | region | function or alias URLs with `AuthType NONE` (anyone can invoke) |
 | `cloudfront.origin-not-https` | medium | global | distributions whose custom origins use `http-only` or `match-viewer` (unencrypted CloudFront-to-origin traffic) |
+| `cloudfront.viewer-http-allowed` | medium | global | distributions with a cache behavior (default or path) set to `allow-all`, so visitors can get pages over plain HTTP instead of a redirect |
 | `elbv2.http-not-redirected` | medium | region | ALB HTTP listeners that serve traffic instead of redirecting to HTTPS |
 | `kms.rotation-disabled` | medium | region | customer-managed symmetric KMS keys without automatic rotation |
 | `autoscaling.scaling-suspended` | medium | region | Auto Scaling groups or ECS/DynamoDB/RDS scaling targets left with scale-in (or scale-out) paused, e.g. after a sale |
@@ -34,6 +35,7 @@ so it is safe to run against production.
 | `sqs.no-dead-letter-queue` | medium | region | queues with no redrive policy (poison messages retried until they expire); **high** when the configured DLQ was deleted |
 | `ecs.agent-disconnected` | high | region | ACTIVE ECS container instances whose agent lost contact: no tasks can be placed or stopped there |
 | `ecs.no-circuit-breaker` | medium | region | Rolling-update ECS services without the deployment circuit breaker (or without rollback), so a broken deploy retries forever |
+| `ecs.single-task-service` | medium | region | Replica ECS services with a desired count of 1, so one task or host failure is an outage (scaled-to-0 and DAEMON services skipped) |
 | `logs.no-retention` | low | region | CloudWatch log groups that never expire (shows GiB stored) |
 | `iam.root-mfa` | critical | global | root user without MFA |
 | `iam.access-key-old` | medium | global | active access keys older than 90 days |
