@@ -69,6 +69,45 @@ def no_circuit_breaker(session: boto3.Session, region: str) -> Iterator[Issue]:
     pipeline just waits. With it, ECS stops the deployment and can roll
     back to the last working version on its own.
     """
+    for name, svc in _active_services(session, region):
+        controller = (svc.get("deploymentController") or {}).get("type", "ECS")
+        if controller != "ECS":
+            continue  # CodeDeploy / external deployments have their own rollback
+        breaker = (svc.get("deploymentConfiguration") or {}).get("deploymentCircuitBreaker") or {}
+        if not breaker.get("enable"):
+            msg = "deployment circuit breaker is off; a broken deploy retries forever"
+        elif not breaker.get("rollback"):
+            msg = "circuit breaker stops a failed deploy but does not roll back"
+        else:
+            continue
+        yield Issue(f"ecs/{name}/{svc['serviceName']}", msg)
+
+
+@check(
+    "ecs.single-task-service",
+    "ECS services run more than one task",
+    Severity.MEDIUM,
+)
+def single_task_service(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """Replica services that run exactly one task.
+
+    One task is one point of failure: when its host is retired, the task
+    crashes, or AWS replaces the underlying instance, the service is down
+    until a new task starts and passes health checks. Services scaled to 0
+    on purpose and DAEMON services are skipped.
+    """
+    for name, svc in _active_services(session, region):
+        if svc.get("schedulingStrategy", "REPLICA") != "REPLICA":
+            continue
+        if svc.get("desiredCount") == 1:
+            yield Issue(
+                f"ecs/{name}/{svc['serviceName']}",
+                "desired count is 1; any task or host failure is an outage",
+            )
+
+
+def _active_services(session: boto3.Session, region: str) -> Iterator[tuple[str, dict]]:
+    """Yield (cluster name, service) for every ACTIVE service in the region."""
     ecs = session.client("ecs", region_name=region)
     clusters = [
         arn for page in ecs.get_paginator("list_clusters").paginate() for arn in page["clusterArns"]
@@ -82,16 +121,5 @@ def no_circuit_breaker(session: boto3.Session, region: str) -> Iterator[Issue]:
         name = cluster.rsplit("/", 1)[-1]
         for batch in _chunks(arns, 10):
             for svc in ecs.describe_services(cluster=cluster, services=batch)["services"]:
-                controller = (svc.get("deploymentController") or {}).get("type", "ECS")
-                if controller != "ECS" or svc.get("status") != "ACTIVE":
-                    continue  # CodeDeploy / external deployments have their own rollback
-                breaker = (svc.get("deploymentConfiguration") or {}).get(
-                    "deploymentCircuitBreaker"
-                ) or {}
-                if not breaker.get("enable"):
-                    msg = "deployment circuit breaker is off; a broken deploy retries forever"
-                elif not breaker.get("rollback"):
-                    msg = "circuit breaker stops a failed deploy but does not roll back"
-                else:
-                    continue
-                yield Issue(f"ecs/{name}/{svc['serviceName']}", msg)
+                if svc.get("status") == "ACTIVE":
+                    yield name, svc
