@@ -1,4 +1,4 @@
-from aws_audit.checks.cloudfront import origin_not_https
+from aws_audit.checks.cloudfront import origin_not_https, viewer_http_allowed
 
 
 def _origin(origin_id, domain, policy=None):
@@ -10,7 +10,7 @@ def _origin(origin_id, domain, policy=None):
     return o
 
 
-def _distribution(cf, ref, origins, aliases=None):
+def _distribution(cf, ref, origins, aliases=None, viewer="redirect-to-https", behaviors=None):
     cfg = {
         "CallerReference": ref,
         "Comment": ref,
@@ -18,11 +18,25 @@ def _distribution(cf, ref, origins, aliases=None):
         "Origins": {"Quantity": len(origins), "Items": origins},
         "DefaultCacheBehavior": {
             "TargetOriginId": origins[0]["Id"],
-            "ViewerProtocolPolicy": "redirect-to-https",
+            "ViewerProtocolPolicy": viewer,
             "MinTTL": 0,
             "ForwardedValues": {"QueryString": False, "Cookies": {"Forward": "none"}},
         },
     }
+    if behaviors:
+        cfg["CacheBehaviors"] = {
+            "Quantity": len(behaviors),
+            "Items": [
+                {
+                    "PathPattern": path,
+                    "TargetOriginId": origins[0]["Id"],
+                    "ViewerProtocolPolicy": policy,
+                    "MinTTL": 0,
+                    "ForwardedValues": {"QueryString": False, "Cookies": {"Forward": "none"}},
+                }
+                for path, policy in behaviors
+            ],
+        }
     if aliases:
         cfg["Aliases"] = {"Quantity": len(aliases), "Items": aliases}
     return cf.create_distribution(DistributionConfig=cfg)["Distribution"]["Id"]
@@ -48,3 +62,23 @@ def test_flags_http_origins_only(aws):
         issues[blog] == "origin traffic is not encrypted: wp.example.com (always over plain HTTP)"
     )
     assert "whenever the visitor uses HTTP" in issues[mv]
+
+
+def test_flags_behaviors_that_allow_http(aws):
+    cf = aws.client("cloudfront", region_name="us-east-1")
+    app = [_origin("app", "app.example.com", "https-only")]
+    default_open = _distribution(cf, "old", app, viewer="allow-all")
+    path_open = _distribution(
+        cf,
+        "shop",
+        app,
+        aliases=["www.example.com"],
+        behaviors=[("/press*", "allow-all"), ("/api/*", "https-only")],
+    )
+    _distribution(cf, "safe", app, behaviors=[("/api/*", "redirect-to-https")])
+
+    issues = {i.resource: i.message for i in viewer_http_allowed(aws, "eu-west-1")}
+    assert issues == {
+        default_open: "plain HTTP allowed for: default (*)",
+        f"{path_open} (www.example.com)": "plain HTTP allowed for: /press*",
+    }
