@@ -2,7 +2,7 @@ import json
 
 from conftest import REGION
 
-from aws_audit.checks.ecs import agent_disconnected, no_circuit_breaker
+from aws_audit.checks.ecs import agent_disconnected, no_circuit_breaker, single_task_service
 
 CLUSTER = f"arn:aws:ecs:{REGION}:123456789012:cluster/web"
 
@@ -140,3 +140,29 @@ def test_moto_service_without_breaker(aws):
 
 def test_no_services(aws):
     assert list(no_circuit_breaker(aws, REGION)) == []
+
+
+def test_single_task_services_are_flagged():
+    services = [
+        {"serviceName": n, "status": st, "desiredCount": c, "schedulingStrategy": sched}
+        for n, c, sched, st in [
+            ("api", 1, "REPLICA", "ACTIVE"),
+            ("web", 3, "REPLICA", "ACTIVE"),
+            ("paused", 0, "REPLICA", "ACTIVE"),
+            ("agent", 1, "DAEMON", "ACTIVE"),
+            ("old", 1, "REPLICA", "DRAINING"),
+        ]
+    ]
+    issues = [i.resource for i in single_task_service(_ServiceStub(services), REGION)]
+    assert issues == ["ecs/web/api"]
+
+
+def test_moto_single_task_service(aws):
+    ecs = aws.client("ecs", region_name=REGION)
+    ecs.create_cluster(clusterName="web")
+    ecs.register_task_definition(
+        family="app", containerDefinitions=[{"name": "app", "image": "nginx", "memory": 128}]
+    )
+    ecs.create_service(cluster="web", serviceName="one", taskDefinition="app", desiredCount=1)
+    ecs.create_service(cluster="web", serviceName="two", taskDefinition="app", desiredCount=2)
+    assert [i.resource for i in single_task_service(aws, REGION)] == ["ecs/web/one"]
