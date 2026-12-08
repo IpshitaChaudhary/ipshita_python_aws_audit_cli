@@ -45,3 +45,33 @@ def origin_not_https(session: boto3.Session, region: str) -> Iterator[Issue]:
                 label,
                 f"origin traffic is not encrypted: {'; '.join(weak)}",
             )
+
+
+@check(
+    "cloudfront.viewer-http-allowed",
+    "CloudFront redirects visitors from HTTP to HTTPS",
+    Severity.MEDIUM,
+    scope="global",
+)
+def viewer_http_allowed(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """Cache behaviors that serve pages over plain HTTP.
+
+    With ViewerProtocolPolicy allow-all, a visitor who types the domain without
+    https:// (or follows an old http:// link) gets the page unencrypted instead
+    of being redirected. Each behavior has its own policy, so one path added
+    later can be open even when the default behavior is fine.
+    """
+    cf = session.client("cloudfront", region_name="us-east-1")  # global service
+    for page in cf.get_paginator("list_distributions").paginate():
+        for dist in (page.get("DistributionList") or {}).get("Items") or []:
+            open_paths = []
+            if dist["DefaultCacheBehavior"].get("ViewerProtocolPolicy") == "allow-all":
+                open_paths.append("default (*)")
+            for behavior in (dist.get("CacheBehaviors") or {}).get("Items") or []:
+                if behavior.get("ViewerProtocolPolicy") == "allow-all":
+                    open_paths.append(behavior["PathPattern"])
+            if not open_paths:
+                continue
+            aliases = (dist.get("Aliases") or {}).get("Items") or []
+            label = f"{dist['Id']} ({aliases[0]})" if aliases else dist["Id"]
+            yield Issue(label, f"plain HTTP allowed for: {', '.join(open_paths)}")
