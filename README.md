@@ -13,6 +13,7 @@ so it is safe to run against production.
 | `ec2.ebs-default-encryption` | medium | region | EBS encryption by default is off |
 | `ec2.ebs-unencrypted-volume` | high | region | unencrypted EBS volumes (size, type, attached instance) |
 | `ec2.imdsv2-not-required` | high | region | instances that still allow IMDSv1 |
+| `ec2.instance-stopped-long` | low | region | Instances stopped for over 30 days: their volumes still bill and nobody patches them (Auto Scaling warm-pool instances skipped) |
 | `s3.public-access` | high | global | Block Public Access gaps; **critical** when a bucket policy is public and not blocked |
 | `ec2.unattached-eip` | low | region | Elastic IPs not attached to anything (billed while idle) |
 | `ec2.unattached-volume` | low | region | EBS volumes in `available` state (billed while idle) |
