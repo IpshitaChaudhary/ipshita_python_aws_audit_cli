@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
 
 import boto3
 
@@ -11,6 +13,15 @@ from aws_audit.registry import check
 
 # Instances in these states can still be started or are running.
 _LIVE_STATES = ["pending", "running", "stopping", "stopped"]
+
+
+# A server stopped this long is probably forgotten, not paused.
+STOPPED_FOR = timedelta(days=30)
+_STOP_TIME = re.compile(r"\((\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (?:GMT|UTC)\)")
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def _name(tags: list[dict] | None) -> str:
@@ -99,6 +110,45 @@ def unattached_volumes(session: boto3.Session, region: str) -> Iterator[Issue]:
                 f"{vol['Size']} GiB {vol['VolumeType']} volume is not attached "
                 f"(created {created}); it is billed until deleted",
             )
+
+
+@check(
+    "ec2.instance-stopped-long",
+    "EC2 instances are not left stopped for weeks",
+    Severity.LOW,
+)
+def instance_stopped_long(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """A stopped instance stops costing for compute but not for its disks.
+
+    The EBS volumes (and any Elastic IP) keep billing every day, and nobody
+    patches or watches the server, so it is an unpatched machine that is one
+    click from being started again. Stopped instances in an Auto Scaling group
+    are skipped: a warm pool keeps them stopped on purpose.
+    """
+    ec2 = session.client("ec2", region_name=region)
+    cutoff = _now() - STOPPED_FOR
+    pages = ec2.get_paginator("describe_instances").paginate(
+        Filters=[{"Name": "instance-state-name", "Values": ["stopped"]}]
+    )
+    for page in pages:
+        for res in page["Reservations"]:
+            for inst in res["Instances"]:
+                tags = inst.get("Tags") or []
+                if any(t["Key"] == "aws:autoscaling:groupName" for t in tags):
+                    continue
+                m = _STOP_TIME.search(inst.get("StateTransitionReason", ""))
+                if not m:
+                    continue
+                stopped = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").replace(
+                    tzinfo=timezone.utc
+                )
+                if stopped <= cutoff:
+                    days = (_now() - stopped).days
+                    yield Issue(
+                        _label(inst["InstanceId"], tags),
+                        f"stopped for {days} days; its volumes are still billed "
+                        "and it is not being patched",
+                    )
 
 
 # Ports that should never be reachable from the whole internet.

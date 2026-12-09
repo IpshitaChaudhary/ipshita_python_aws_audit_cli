@@ -275,3 +275,38 @@ def test_shared_key_pair_ignores_terminated(aws):
     assert len(list(shared_key_pairs(aws, REGION))) == 1
     ec2.terminate_instances(InstanceIds=ids[:1])
     assert list(shared_key_pairs(aws, REGION)) == []
+
+
+def _stopped_instance(aws, tags=None):
+    ec2 = aws.client("ec2", region_name=REGION)
+    kwargs = {"TagSpecifications": [{"ResourceType": "instance", "Tags": tags}]} if tags else {}
+    iid = ec2.run_instances(ImageId="ami-12c6146b", MinCount=1, MaxCount=1, **kwargs)["Instances"][
+        0
+    ]["InstanceId"]
+    ec2.stop_instances(InstanceIds=[iid])
+    return iid
+
+
+def test_instance_stopped_for_weeks_is_flagged(aws, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from aws_audit.checks import ec2 as mod
+
+    iid = _stopped_instance(aws, [{"Key": "Name", "Value": "old-bastion"}])
+    assert list(mod.instance_stopped_long(aws, REGION)) == []  # just stopped
+    later = datetime.now(timezone.utc) + timedelta(days=45)
+    monkeypatch.setattr(mod, "_now", lambda: later)
+    issues = list(mod.instance_stopped_long(aws, REGION))
+    assert [i.resource for i in issues] == [f"{iid} (old-bastion)"]
+    assert "stopped for 45 days" in issues[0].message
+
+
+def test_stopped_instance_in_scaling_group_is_skipped(aws, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from aws_audit.checks import ec2 as mod
+
+    _stopped_instance(aws, [{"Key": "aws:autoscaling:groupName", "Value": "warm"}])
+    later = datetime.now(timezone.utc) + timedelta(days=45)
+    monkeypatch.setattr(mod, "_now", lambda: later)
+    assert list(mod.instance_stopped_long(aws, REGION)) == []
