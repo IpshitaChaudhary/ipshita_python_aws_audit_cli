@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- `ec2.instance-stopped-long` (low): instances stopped for more than 30 days. Compute stops
+  billing but the EBS volumes do not, and the server is no longer patched. Instances in an Auto
+  Scaling group (warm pools) are skipped.
 - `sqs.dlq-has-messages` (high): dead-letter queues that hold messages. Each one is an order,
   email or event the consumer gave up on; nothing retries it and it is lost when retention ends.
 - `cloudwatch.alarm-no-actions` (medium): metric alarms with no alarm action, or with actions
