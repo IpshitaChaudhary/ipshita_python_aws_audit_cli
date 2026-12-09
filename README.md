@@ -27,6 +27,8 @@ so it is safe to run against production.
 | `lambda.public-url` | high | region | function or alias URLs with `AuthType NONE` (anyone can invoke) |
 | `cloudfront.origin-not-https` | medium | global | distributions whose custom origins use `http-only` or `match-viewer` (unencrypted CloudFront-to-origin traffic) |
 | `cloudfront.viewer-http-allowed` | medium | global | distributions with a cache behavior (default or path) set to `allow-all`, so visitors can get pages over plain HTTP instead of a redirect |
+| `cloudwatch.alarm-no-actions` | medium | region | Alarms with no alarm action (or actions switched off), so nobody is told when they fire |
+| `cloudwatch.alarm-no-data` | low | region | Alarms in INSUFFICIENT_DATA for over 24 hours, usually a wrong metric or a replaced resource, so they can never fire |
 | `elbv2.http-not-redirected` | medium | region | ALB HTTP listeners that serve traffic instead of redirecting to HTTPS |
 | `kms.rotation-disabled` | medium | region | customer-managed symmetric KMS keys without automatic rotation |
 | `autoscaling.scaling-suspended` | medium | region | Auto Scaling groups or ECS/DynamoDB/RDS scaling targets left with scale-in (or scale-out) paused, e.g. after a sale |

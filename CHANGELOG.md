@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Added
+- `cloudwatch.alarm-no-actions` (medium): metric alarms with no alarm action, or with actions
+  disabled, so the alarm changes colour but nobody is notified.
+- `cloudwatch.alarm-no-data` (low): alarms stuck in INSUFFICIENT_DATA for more than 24 hours.
+  Usually the metric name is wrong or the resource it watched was replaced, so the alarm
+  looks healthy but can never fire.
 - `sqs.no-dead-letter-queue` (medium, high when the DLQ no longer exists): queues with no
   redrive policy, so a message the consumer can never process is retried after every
   visibility timeout and hits the downstream system each time. Queues that are another
