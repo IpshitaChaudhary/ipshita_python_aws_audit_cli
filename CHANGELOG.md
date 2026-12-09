@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- `sqs.dlq-has-messages` (high): dead-letter queues that hold messages. Each one is an order,
+  email or event the consumer gave up on; nothing retries it and it is lost when retention ends.
 - `cloudwatch.alarm-no-actions` (medium): metric alarms with no alarm action, or with actions
   disabled, so the alarm changes colour but nobody is notified.
 - `cloudwatch.alarm-no-data` (low): alarms stuck in INSUFFICIENT_DATA for more than 24 hours.
