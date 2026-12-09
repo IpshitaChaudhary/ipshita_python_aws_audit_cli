@@ -59,3 +59,47 @@ def no_dead_letter_queue(session: boto3.Session, region: str) -> Iterator[Issue]
                 "in this region; failed messages have nowhere to go",
                 severity=Severity.HIGH,
             )
+
+
+@check(
+    "sqs.dlq-has-messages",
+    "Dead-letter queues are empty",
+    Severity.HIGH,
+)
+def dlq_has_messages(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """A dead-letter queue with messages holds work that failed repeatedly.
+
+    Each message is an order, email or event that the consumer gave up on.
+    Nothing retries them, so they sit there until the retention period ends
+    and are then lost. Having a dead-letter queue (see sqs.no-dead-letter-queue)
+    only helps if someone looks at it.
+    """
+    sqs = session.client("sqs", region_name=region)
+    urls = [
+        url
+        for page in sqs.get_paginator("list_queues").paginate()
+        for url in page.get("QueueUrls", [])
+    ]
+    attrs = {
+        url: sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["All"])["Attributes"]
+        for url in urls
+    }
+    dlq_arns = {
+        json.loads(a["RedrivePolicy"]).get("deadLetterTargetArn")
+        for a in attrs.values()
+        if "RedrivePolicy" in a
+    }
+    for url in sorted(urls):
+        a = attrs[url]
+        if a.get("QueueArn") not in dlq_arns:
+            continue
+        waiting = int(a.get("ApproximateNumberOfMessages", 0)) + int(
+            a.get("ApproximateNumberOfMessagesNotVisible", 0)
+        )
+        if waiting:
+            name = url.rsplit("/", 1)[-1]
+            yield Issue(
+                f"sqs/{name}",
+                f"{waiting} message(s) in the dead-letter queue; they failed repeatedly "
+                "and nothing will retry them",
+            )

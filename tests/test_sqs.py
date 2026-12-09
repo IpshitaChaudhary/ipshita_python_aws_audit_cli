@@ -45,3 +45,27 @@ def test_deleted_dlq_is_high(aws):
 
 def test_no_queues(aws):
     assert list(no_dead_letter_queue(aws, REGION)) == []
+
+
+def test_dlq_with_messages_is_flagged(aws):
+    from aws_audit.checks.sqs import dlq_has_messages
+
+    sqs = aws.client("sqs", region_name=REGION)
+    dlq = sqs.create_queue(QueueName="orders-dlq")["QueueUrl"]
+    sqs.create_queue(QueueName="orders", Attributes=_redrive(_arn(sqs, dlq)))
+    assert list(dlq_has_messages(aws, REGION)) == []  # empty DLQ is fine
+    sqs.send_message(QueueUrl=dlq, MessageBody="failed")
+    sqs.send_message(QueueUrl=dlq, MessageBody="failed again")
+    issues = list(dlq_has_messages(aws, REGION))
+    assert [i.resource for i in issues] == ["sqs/orders-dlq"]
+    assert "2 message(s)" in issues[0].message
+    assert issues[0].severity is None  # check default (high)
+
+
+def test_normal_queue_with_messages_is_not_a_dlq(aws):
+    from aws_audit.checks.sqs import dlq_has_messages
+
+    sqs = aws.client("sqs", region_name=REGION)
+    url = sqs.create_queue(QueueName="orders")["QueueUrl"]
+    sqs.send_message(QueueUrl=url, MessageBody="work")
+    assert list(dlq_has_messages(aws, REGION)) == []
