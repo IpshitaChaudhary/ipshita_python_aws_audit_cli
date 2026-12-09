@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- `secretsmanager.secret-unused` (low): secrets not read for 90 days, or never read since they
+  were created. A leftover credential nobody owns is never rotated or reviewed. Secrets
+  scheduled for deletion are skipped.
 - `ec2.instance-stopped-long` (low): instances stopped for more than 30 days. Compute stops
   billing but the EBS volumes do not, and the server is no longer patched. Instances in an Auto
   Scaling group (warm pools) are skipped.
