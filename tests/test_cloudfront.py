@@ -1,4 +1,4 @@
-from aws_audit.checks.cloudfront import origin_not_https, viewer_http_allowed
+from aws_audit.checks.cloudfront import logging_disabled, origin_not_https, viewer_http_allowed
 
 
 def _origin(origin_id, domain, policy=None):
@@ -82,3 +82,23 @@ def test_flags_behaviors_that_allow_http(aws):
         default_open: "plain HTTP allowed for: default (*)",
         f"{path_open} (www.example.com)": "plain HTTP allowed for: /press*",
     }
+
+
+def test_flags_distributions_without_standard_logging(aws):
+    cf = aws.client("cloudfront", region_name="us-east-1")
+    app = [_origin("app", "app.example.com", "https-only")]
+    quiet = _distribution(cf, "quiet", app, aliases=["www.example.com"])
+    logged = _distribution(cf, "logged", app)
+    config = cf.get_distribution_config(Id=logged)
+    config["DistributionConfig"]["Logging"] = {
+        "Enabled": True,
+        "IncludeCookies": False,
+        "Bucket": "logs.s3.amazonaws.com",
+        "Prefix": "cf/",
+    }
+    cf.update_distribution(
+        Id=logged, DistributionConfig=config["DistributionConfig"], IfMatch=config["ETag"]
+    )
+
+    issues = {i.resource: i.message for i in logging_disabled(aws, "eu-west-1")}
+    assert issues == {f"{quiet} (www.example.com)": "standard access logging is off"}
