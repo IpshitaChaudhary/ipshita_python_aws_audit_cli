@@ -102,3 +102,65 @@ def logging_disabled(session: boto3.Session, region: str) -> Iterator[Issue]:
             aliases = (dist.get("Aliases") or {}).get("Items") or []
             label = f"{dist['Id']} ({aliases[0]})" if aliases else dist["Id"]
             yield Issue(label, "standard access logging is off")
+
+
+# Lambda@Edge origin events may run for up to 30 s; viewer events are capped at 5 s,
+# so a short timeout only hurts on the origin side.
+_ORIGIN_EVENTS = {"origin-request", "origin-response"}
+_DEFAULT_EDGE_TIMEOUT = 3
+
+
+@check(
+    "cloudfront.lambda-edge-short-timeout",
+    "Lambda@Edge origin functions have room to finish",
+    Severity.LOW,
+    scope="global",
+)
+def lambda_edge_short_timeout(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """Origin-side Lambda@Edge functions still on the 3 second default timeout.
+
+    Functions attached to origin-request or origin-response may run for up to
+    30 seconds, but a new function gets 3. When such a function calls another
+    service or waits on a slow origin, the timeout shows up to visitors as a
+    502 or 503 from CloudFront, and the function's logs sit in the region
+    closest to the visitor, which makes it hard to trace.
+    """
+    cf = session.client("cloudfront", region_name="us-east-1")  # global service
+    fn = session.client("lambda", region_name="us-east-1")  # Lambda@Edge lives here
+    timeouts: dict[str, int | None] = {}
+
+    def timeout_of(arn: str) -> int | None:
+        if arn not in timeouts:
+            try:
+                timeouts[arn] = fn.get_function_configuration(FunctionName=arn)["Timeout"]
+            except Exception:  # deleted version or no access: nothing to report
+                timeouts[arn] = None
+        return timeouts[arn]
+
+    for page in cf.get_paginator("list_distributions").paginate():
+        for dist in (page.get("DistributionList") or {}).get("Items") or []:
+            behaviors = [("default (*)", dist["DefaultCacheBehavior"])]
+            behaviors += [
+                (b["PathPattern"], b) for b in (dist.get("CacheBehaviors") or {}).get("Items") or []
+            ]
+            found: dict[tuple[str, str], list[str]] = {}
+            for path, behavior in behaviors:
+                assoc = (behavior.get("LambdaFunctionAssociations") or {}).get("Items") or []
+                for item in assoc:
+                    if item["EventType"] not in _ORIGIN_EVENTS:
+                        continue
+                    seconds = timeout_of(item["LambdaFunctionARN"])
+                    if seconds is not None and seconds <= _DEFAULT_EDGE_TIMEOUT:
+                        found.setdefault((item["LambdaFunctionARN"], item["EventType"]), []).append(
+                            path
+                        )
+            if not found:
+                continue
+            aliases = (dist.get("Aliases") or {}).get("Items") or []
+            label = f"{dist['Id']} ({aliases[0]})" if aliases else dist["Id"]
+            parts = [
+                f"{event} function {arn.split(':')[6]} has a {timeouts[arn]}s timeout "
+                f"(limit 30s) on {', '.join(paths)}"
+                for (arn, event), paths in found.items()
+            ]
+            yield Issue(label, "; ".join(parts))
