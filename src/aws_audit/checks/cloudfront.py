@@ -75,3 +75,30 @@ def viewer_http_allowed(session: boto3.Session, region: str) -> Iterator[Issue]:
             aliases = (dist.get("Aliases") or {}).get("Items") or []
             label = f"{dist['Id']} ({aliases[0]})" if aliases else dist["Id"]
             yield Issue(label, f"plain HTTP allowed for: {', '.join(open_paths)}")
+
+
+@check(
+    "cloudfront.logging-disabled",
+    "CloudFront distributions keep access logs",
+    Severity.LOW,
+    scope="global",
+)
+def logging_disabled(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """Distributions with standard (legacy) access logging switched off.
+
+    Without access logs there is no record of who requested what, which status
+    codes were served or which bots hit the site, so an incident or a traffic
+    spike cannot be investigated afterwards. The list API does not return the
+    logging block, so each distribution's config is read. Distributions that
+    use only the newer log delivery to CloudWatch, Firehose or S3 are reported
+    too, because that setting is not visible through this API.
+    """
+    cf = session.client("cloudfront", region_name="us-east-1")  # global service
+    for page in cf.get_paginator("list_distributions").paginate():
+        for dist in (page.get("DistributionList") or {}).get("Items") or []:
+            config = cf.get_distribution_config(Id=dist["Id"])["DistributionConfig"]
+            if (config.get("Logging") or {}).get("Enabled"):
+                continue
+            aliases = (dist.get("Aliases") or {}).get("Items") or []
+            label = f"{dist['Id']} ({aliases[0]})" if aliases else dist["Id"]
+            yield Issue(label, "standard access logging is off")
