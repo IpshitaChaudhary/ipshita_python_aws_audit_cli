@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-11
+
+Thirteen checks taken from real operations work: alarms that notify nobody, dead-letter queues
+holding failed work, CloudFront settings that hide problems, unused credentials and forgotten
+servers. 40 checks in total.
+
 ### Added
 - `cloudfront.lambda-edge-short-timeout` (low, global): origin-request and origin-response
   Lambda@Edge functions still on the 3 second default timeout. These events may run for up to
