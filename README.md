@@ -29,6 +29,8 @@ so it is safe to run against production.
 | `lambda.public-url` | high | region | function or alias URLs with `AuthType NONE` (anyone can invoke) |
 | `cloudfront.origin-not-https` | medium | global | distributions whose custom origins use `http-only` or `match-viewer` (unencrypted CloudFront-to-origin traffic) |
 | `cloudfront.viewer-http-allowed` | medium | global | distributions with a cache behavior (default or path) set to `allow-all`, so visitors can get pages over plain HTTP instead of a redirect |
+| `cloudfront.logging-disabled` | low | global | distributions with standard access logging off, so there is no record of requests, status codes or bots when something goes wrong |
+| `cloudfront.lambda-edge-short-timeout` | low | global | origin-request/origin-response Lambda@Edge functions still on the 3 second default timeout (they may run up to 30), which surfaces as 502/503 for visitors |
 | `cloudwatch.alarm-no-actions` | medium | region | Alarms with no alarm action (or actions switched off), so nobody is told when they fire |
 | `cloudwatch.alarm-no-data` | low | region | Alarms in INSUFFICIENT_DATA for over 24 hours, usually a wrong metric or a replaced resource, so they can never fire |
 | `elbv2.http-not-redirected` | medium | region | ALB HTTP listeners that serve traffic instead of redirecting to HTTPS |
@@ -153,13 +155,13 @@ The AWS managed policy `SecurityAudit` covers every check. The exact calls are:
 `s3:GetAccountPublicAccessBlock`, `s3:GetBucketPublicAccessBlock`, `s3:GetBucketPolicyStatus`,
 `ec2:DescribeAddresses`, `ec2:DescribeSecurityGroups`, `cloudtrail:DescribeTrails`, `cloudtrail:GetTrailStatus`,
 `config:DescribeConfigurationRecorderStatus`, `rds:DescribeDBInstances`, `iam:GetAccountSummary`, `iam:ListUsers`,
-`iam:ListAccessKeys`, `iam:GetAccessKeyLastUsed`, `lambda:ListFunctions`, `lambda:ListAliases`, `lambda:GetFunctionUrlConfig`,
+`iam:ListAccessKeys`, `iam:GetAccessKeyLastUsed`, `lambda:ListFunctions`, `lambda:GetFunctionConfiguration`, `lambda:ListAliases`, `lambda:GetFunctionUrlConfig`,
 `elasticloadbalancing:DescribeLoadBalancers`, `elasticloadbalancing:DescribeListeners`, `logs:DescribeLogGroups`,
 `ec2:DescribeSnapshots`, `ec2:DescribeSnapshotAttribute`, `kms:ListKeys`, `kms:DescribeKey`, `kms:GetKeyRotationStatus`, `iam:GetLoginProfile`,
 `iam:ListMFADevices`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy`,
 `iam:ListGroupsForUser`, `iam:ListAttachedGroupPolicies`, `iam:ListGroupPolicies`, `iam:GetGroupPolicy`,
 `autoscaling:DescribeAutoScalingGroups`, `application-autoscaling:DescribeScalableTargets`,
-`sns:ListSubscriptions`, `cloudfront:ListDistributions`.
+`sns:ListSubscriptions`, `cloudfront:ListDistributions`, `cloudfront:GetDistributionConfig`.
 
 ## Development
 

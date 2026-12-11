@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Added
+- `cloudfront.lambda-edge-short-timeout` (low, global): origin-request and origin-response
+  Lambda@Edge functions still on the 3 second default timeout. These events may run for up to
+  30 seconds; a function that waits on a slow origin shows up to visitors as a 502 or 503.
+  Viewer-side functions are skipped because AWS caps them at 5 seconds.
+- `cloudfront.logging-disabled` (low, global): distributions with standard access logging off.
+  Without logs an incident or a bot-traffic spike cannot be investigated afterwards.
 - `secretsmanager.secret-unused` (low): secrets not read for 90 days, or never read since they
   were created. A leftover credential nobody owns is never rotated or reviewed. Secrets
   scheduled for deletion are skipped.
