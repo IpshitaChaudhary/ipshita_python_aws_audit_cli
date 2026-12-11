@@ -1,4 +1,13 @@
-from aws_audit.checks.cloudfront import logging_disabled, origin_not_https, viewer_http_allowed
+import io
+import json
+import zipfile
+
+from aws_audit.checks.cloudfront import (
+    lambda_edge_short_timeout,
+    logging_disabled,
+    origin_not_https,
+    viewer_http_allowed,
+)
 
 
 def _origin(origin_id, domain, policy=None):
@@ -102,3 +111,102 @@ def test_flags_distributions_without_standard_logging(aws):
 
     issues = {i.resource: i.message for i in logging_disabled(aws, "eu-west-1")}
     assert issues == {f"{quiet} (www.example.com)": "standard access logging is off"}
+
+
+def _edge_function(aws, name, timeout):
+    role = aws.client("iam").create_role(
+        RoleName=f"{name}-role",
+        AssumeRolePolicyDocument=json.dumps(
+            {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Principal": {"Service": "lambda.amazonaws.com"},
+                        "Action": "sts:AssumeRole",
+                    }
+                ],
+            }
+        ),
+    )["Role"]["Arn"]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(
+            "index.py",
+            "def handler(event, context):" + chr(92) + "n    return event" + chr(92) + "n",
+        )
+    lam = aws.client("lambda", region_name="us-east-1")
+    return lam.create_function(
+        FunctionName=name,
+        Runtime="python3.12",
+        Role=role,
+        Handler="index.handler",
+        Code={"ZipFile": buf.getvalue()},
+        Timeout=timeout,
+    )["FunctionArn"]
+
+
+class _ListedDistributions:
+    """moto never returns Lambda@Edge associations, so feed the listing by hand."""
+
+    def __init__(self, aws, distributions):
+        self._aws = aws
+        self._pages = [{"DistributionList": {"Items": distributions}}]
+
+    def client(self, name, region_name=None):
+        if name != "cloudfront":
+            return self._aws.client(name, region_name=region_name)
+        pages = self._pages
+
+        class _Paginator:
+            def paginate(self):
+                return pages
+
+        class _Client:
+            def get_paginator(self, _operation):
+                return _Paginator()
+
+        return _Client()
+
+
+def _listed(dist_id, default_assoc, paths=(), aliases=()):
+    def behavior(assoc):
+        return {
+            "LambdaFunctionAssociations": {
+                "Items": [{"EventType": e, "LambdaFunctionARN": arn} for e, arn in assoc]
+            }
+        }
+
+    return {
+        "Id": dist_id,
+        "Aliases": {"Items": list(aliases)},
+        "DefaultCacheBehavior": behavior(default_assoc),
+        "CacheBehaviors": {"Items": [{"PathPattern": p, **behavior(a)} for p, a in paths]},
+    }
+
+
+def test_flags_short_origin_edge_timeouts_only(aws):
+    short = _edge_function(aws, "slow-origin", 3)
+    roomy = _edge_function(aws, "roomy", 25)
+    viewer = _edge_function(aws, "viewer-fn", 3)
+    listing = _ListedDistributions(
+        aws,
+        [
+            _listed(
+                "EDGE1",
+                [("origin-request", short), ("viewer-request", viewer)],
+                paths=[("/api/*", [("origin-request", short)])],
+                aliases=["www.example.com"],
+            ),
+            _listed("OK1", [("origin-response", roomy)]),
+            _listed("NONE1", []),
+        ],
+    )
+
+    issues = {i.resource: i.message for i in lambda_edge_short_timeout(listing, "eu-west-1")}
+    assert issues == {
+        "EDGE1 (www.example.com)": (
+            "origin-request function slow-origin has a 3s timeout (limit 30s) "
+            "on default (*), /api/*"
+        )
+    }
