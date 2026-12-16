@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+- `iam.readonly-group-has-write` (high, global): groups whose name says read-only, view or audit
+  but that also hold a FullAccess / ReadWrite managed policy or an inline policy with write
+  actions. Self-service statements scoped to `${aws:username}` (a user managing their own keys) are
+  ignored. Everyone in the group can change resources while the name promises they cannot.
+- `budgets.none-configured` (medium, global): accounts with no AWS Budget. Needs
+  `budgets:ViewBudget`, which the `SecurityAudit` managed policy does not include. A budget in an
+  organization's management account can cover a member account without being visible from it.
+
 ## 0.7.0 - 2026-12-11
 
 Thirteen checks taken from real operations work: alarms that notify nobody, dead-letter queues

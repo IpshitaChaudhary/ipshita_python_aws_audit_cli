@@ -50,6 +50,8 @@ so it is safe to run against production.
 | `iam.user-no-mfa` | high | global | users with a console password but no MFA device |
 | `iam.user-inactive` | medium | global | users who can still sign in (password or active key) but have not for 90 days: leftover access after someone leaves |
 | `iam.user-admin-access` | high | global | users with AdministratorAccess / IAMFullAccess (direct, via group or inline `*`); **critical** if the user also has an active access key |
+| `iam.readonly-group-has-write` | high | global | groups named read-only / view / audit that also carry a FullAccess or ReadWrite policy (or inline write actions): the name says one thing, the access says another |
+| `budgets.none-configured` | medium | global | accounts with no AWS Budget at all, so a runaway service is first seen on the monthly invoice |
 
 Run `aws-audit list-checks` for the current list.
 
@@ -149,7 +151,8 @@ Use `--fail-on critical` to only fail on the worst findings, or `--fail-on none`
 
 ## Permissions
 
-The AWS managed policy `SecurityAudit` covers every check. The exact calls are:
+The AWS managed policy `SecurityAudit` covers every check except `budgets.none-configured`, which
+also needs `budgets:ViewBudget` (the managed policy has no Budgets permissions). The exact calls are:
 `ec2:DescribeRegions`, `ec2:DescribeVolumes`, `ec2:DescribeInstances`,
 `ec2:GetEbsEncryptionByDefault`, `sts:GetCallerIdentity`, `s3:ListAllMyBuckets`,
 `s3:GetAccountPublicAccessBlock`, `s3:GetBucketPublicAccessBlock`, `s3:GetBucketPolicyStatus`,
@@ -160,6 +163,7 @@ The AWS managed policy `SecurityAudit` covers every check. The exact calls are:
 `ec2:DescribeSnapshots`, `ec2:DescribeSnapshotAttribute`, `kms:ListKeys`, `kms:DescribeKey`, `kms:GetKeyRotationStatus`, `iam:GetLoginProfile`,
 `iam:ListMFADevices`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy`,
 `iam:ListGroupsForUser`, `iam:ListAttachedGroupPolicies`, `iam:ListGroupPolicies`, `iam:GetGroupPolicy`,
+`iam:ListGroups`, `iam:GetGroup`, `budgets:DescribeBudgets` (action `budgets:ViewBudget`),
 `autoscaling:DescribeAutoScalingGroups`, `application-autoscaling:DescribeScalableTargets`,
 `sns:ListSubscriptions`, `cloudfront:ListDistributions`, `cloudfront:GetDistributionConfig`.
 
