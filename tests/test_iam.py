@@ -184,3 +184,80 @@ def test_grants_admin_ignores_scoped_and_deny():
     assert not iam_checks._grants_admin(scoped)
     assert not iam_checks._grants_admin(deny)
     assert iam_checks._grants_admin(iam_all)
+
+
+def test_looks_read_only_by_name():
+    for name in ("developer-readonly", "Dev-ReadOnly-extra", "tech-view", "log-viewers", "audit"):
+        assert iam_checks._looks_read_only(name), name
+    for name in ("admins", "reviewers", "preview-team", "developer-tech"):
+        assert not iam_checks._looks_read_only(name), name
+
+
+def test_readonly_group_with_readwrite_policy(aws_managed_policies):
+    aws = aws_managed_policies
+    iam = aws.client("iam", region_name=REGION)
+    iam.create_group(GroupName="developer-readonly")
+    iam.attach_group_policy(
+        GroupName="developer-readonly",
+        PolicyArn="arn:aws:iam::aws:policy/SecretsManagerReadWrite",
+    )
+    iam.attach_group_policy(GroupName="developer-readonly", PolicyArn=READ_ONLY)
+    iam.create_user(UserName="erin")
+    iam.add_user_to_group(GroupName="developer-readonly", UserName="erin")
+
+    issues = list(iam_checks.readonly_groups_with_write(aws, REGION))
+    assert [i.resource for i in issues] == ["developer-readonly"]
+    assert "SecretsManagerReadWrite" in issues[0].message
+    assert "ReadOnlyAccess" not in issues[0].message
+    assert "1 member)" in issues[0].message
+
+
+def test_readonly_group_inline_write_and_self_service(aws):
+    iam = aws.client("iam", region_name=REGION)
+    iam.create_group(GroupName="log-viewers")
+    iam.put_group_policy(
+        GroupName="log-viewers",
+        PolicyName="clear-logs",
+        PolicyDocument=json.dumps(
+            {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {"Effect": "Allow", "Action": "logs:DeleteLogGroup", "Resource": "*"}
+                ],
+            }
+        ),
+    )
+    iam.create_group(GroupName="tech-view")
+    iam.put_group_policy(
+        GroupName="tech-view",
+        PolicyName="own-keys",
+        PolicyDocument=json.dumps(
+            {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Action": ["iam:CreateAccessKey", "iam:DeleteAccessKey"],
+                        "Resource": "arn:aws:iam::*:user/${aws:username}",
+                    },
+                    {"Effect": "Allow", "Action": "logs:Get*", "Resource": "*"},
+                ],
+            }
+        ),
+    )
+
+    issues = list(iam_checks.readonly_groups_with_write(aws, REGION))
+    assert [i.resource for i in issues] == ["log-viewers"]
+    assert "inline policy clear-logs" in issues[0].message
+    assert "0 members" in issues[0].message
+
+
+def test_write_group_not_named_read_only_is_ignored(aws_managed_policies):
+    aws = aws_managed_policies
+    iam = aws.client("iam", region_name=REGION)
+    iam.create_group(GroupName="deployers")
+    iam.attach_group_policy(
+        GroupName="deployers",
+        PolicyArn="arn:aws:iam::aws:policy/SecretsManagerReadWrite",
+    )
+    assert list(iam_checks.readonly_groups_with_write(aws, REGION)) == []
