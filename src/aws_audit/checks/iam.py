@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Iterator
 
 import boto3
@@ -227,3 +228,80 @@ def users_with_admin_access(session: boto3.Session, region: str) -> Iterator[Iss
             )
         else:
             yield Issue(name, f"admin/IAM-write access on the user ({'; '.join(grants)})")
+
+
+READONLY_NAME_TOKENS = {"view", "viewer", "viewers", "viewonly", "auditor", "auditors", "audit"}
+WRITE_POLICY_NAME = re.compile(r"FullAccess|ReadWrite|PowerUser|Administrator", re.IGNORECASE)
+WRITE_ACTION_VERBS = (
+    "Put", "Create", "Delete", "Update", "Modify", "Attach", "Detach", "Terminate", "Run",
+    "Start", "Stop", "Invoke", "Write", "Set", "Remove", "Reboot", "Execute", "Add",
+    "Associate", "Disassociate", "Register", "Deregister", "Restore", "Reset", "Enable",
+    "Disable", "Send", "Publish",
+)  # fmt: skip
+
+
+def _looks_read_only(group_name: str) -> bool:
+    """Names such as developer-readonly, tech-view or log-viewers promise no write access."""
+    lowered = group_name.lower()
+    if re.search(r"read[-_ ]?only", lowered):
+        return True
+    return bool(set(re.split(r"[-_. ]+", lowered)) & READONLY_NAME_TOKENS)
+
+
+def _write_actions(document: dict) -> list[str]:
+    """Write-capable actions allowed by a policy document (self-service statements skipped)."""
+    statements = document.get("Statement", [])
+    if isinstance(statements, dict):
+        statements = [statements]
+    found: list[str] = []
+    for st in statements:
+        if st.get("Effect") != "Allow":
+            continue
+        resources = st.get("Resource", [])
+        resources = [resources] if isinstance(resources, str) else resources
+        if resources and all("${aws:username}" in r for r in resources):
+            continue  # a user managing only their own keys or password
+        actions = st.get("Action", [])
+        actions = [actions] if isinstance(actions, str) else actions
+        for action in actions:
+            name = action.split(":", 1)[-1]
+            if action == "*" or name == "*" or name.startswith(WRITE_ACTION_VERBS):
+                found.append(action)
+    return found
+
+
+@check(
+    "iam.readonly-group-has-write",
+    "Groups named read-only do not grant write access",
+    Severity.HIGH,
+    scope="global",
+)
+def readonly_groups_with_write(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """A group called `*-readonly` gets handed out without a second look.
+
+    If it also carries a FullAccess or ReadWrite policy, everyone in it can change
+    resources (or read and rewrite secrets) while the name says they cannot.
+    """
+    iam = session.client("iam", region_name=region)
+    for page in iam.get_paginator("list_groups").paginate():
+        for group in page["Groups"]:
+            name = group["GroupName"]
+            if not _looks_read_only(name):
+                continue
+            grants = [
+                p["PolicyName"]
+                for p in iam.list_attached_group_policies(GroupName=name)["AttachedPolicies"]
+                if WRITE_POLICY_NAME.search(p["PolicyName"])
+            ]
+            for policy in iam.list_group_policies(GroupName=name)["PolicyNames"]:
+                doc = iam.get_group_policy(GroupName=name, PolicyName=policy)["PolicyDocument"]
+                if _write_actions(doc):
+                    grants.append(f"inline policy {policy}")
+            if grants:
+                members = len(iam.get_group(GroupName=name)["Users"])
+                yield Issue(
+                    name,
+                    f"named read-only but grants write: {', '.join(grants)} "
+                    f"({members} member{'s' if members != 1 else ''}); "
+                    "move the write policy to a separate group",
+                )
