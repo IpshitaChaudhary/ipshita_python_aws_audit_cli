@@ -2,7 +2,12 @@ import json
 
 from conftest import REGION
 
-from aws_audit.checks.ecs import agent_disconnected, no_circuit_breaker, single_task_service
+from aws_audit.checks.ecs import (
+    agent_disconnected,
+    no_circuit_breaker,
+    single_task_service,
+    task_no_cpu_reservation,
+)
 
 CLUSTER = f"arn:aws:ecs:{REGION}:123456789012:cluster/web"
 
@@ -166,3 +171,88 @@ def test_moto_single_task_service(aws):
     ecs.create_service(cluster="web", serviceName="one", taskDefinition="app", desiredCount=1)
     ecs.create_service(cluster="web", serviceName="two", taskDefinition="app", desiredCount=2)
     assert [i.resource for i in single_task_service(aws, REGION)] == ["ecs/web/one"]
+
+
+def _task_def(ecs, family, cpu=None, container_cpu=None, compat=None):
+    container = {"name": "app", "image": "nginx", "memory": 128}
+    if container_cpu is not None:
+        container["cpu"] = container_cpu
+    kwargs = {"family": family, "containerDefinitions": [container]}
+    if cpu is not None:
+        kwargs["cpu"] = cpu
+    if compat:
+        kwargs["requiresCompatibilities"] = compat
+        kwargs["networkMode"] = "awsvpc"
+        kwargs["memory"] = "512"
+    ecs.register_task_definition(**kwargs)
+
+
+def test_moto_services_without_cpu_reservation(aws):
+    ecs = aws.client("ecs", region_name=REGION)
+    ecs.create_cluster(clusterName="web")
+    _task_def(ecs, "bare")
+    _task_def(ecs, "container-cpu", container_cpu=256)
+    _task_def(ecs, "task-cpu", cpu="512")
+    _task_def(ecs, "fargate", cpu="256", compat=["FARGATE"])
+    _task_def(ecs, "fargate-and-ec2", compat=["EC2", "FARGATE"], cpu="0")
+    for family in ("bare", "container-cpu", "task-cpu", "fargate", "fargate-and-ec2"):
+        ecs.create_service(
+            cluster="web", serviceName=f"svc-{family}", taskDefinition=family, desiredCount=0
+        )
+
+    issues = {i.resource: i.message for i in task_no_cpu_reservation(aws, REGION)}
+
+    assert set(issues) == {"ecs/web/svc-bare", "ecs/web/svc-fargate-and-ec2"}
+    assert "bare:1" in issues["ecs/web/svc-bare"]
+
+
+class _TaskDefStub(_ServiceStub):
+    """Serve task definitions directly so each shape can be checked on its own."""
+
+    def __init__(self, services, task_defs):
+        super().__init__(services)
+        self.task_defs = task_defs
+        self.described = []
+
+    def describe_task_definition(self, taskDefinition):
+        self.described.append(taskDefinition)
+        return {"taskDefinition": self.task_defs[taskDefinition]}
+
+
+def _td(family, containers, **extra):
+    return {
+        "family": family,
+        "revision": 7,
+        "containerDefinitions": [{"name": f"c{n}", **c} for n, c in enumerate(containers)],
+        **extra,
+    }
+
+
+def test_cpu_reservation_shapes_and_shared_task_definition():
+    task_defs = {
+        "shared": _td("shared", [{}]),
+        "split": _td("split", [{"cpu": 0}, {"cpu": 128}]),
+        "task-level": _td("task-level", [{}], cpu="1024"),
+        "fargate": _td("fargate", [{}], requiresCompatibilities=["FARGATE"]),
+    }
+    services = [
+        {"serviceName": n, "status": "ACTIVE", "taskDefinition": td}
+        for n, td in [
+            ("api", "shared"),
+            ("worker", "shared"),
+            ("split", "split"),
+            ("task-level", "task-level"),
+            ("fargate", "fargate"),
+        ]
+    ] + [{"serviceName": "old", "status": "DRAINING", "taskDefinition": "shared"}]
+    stub = _TaskDefStub(services, task_defs)
+
+    issues = list(task_no_cpu_reservation(stub, REGION))
+
+    assert [i.resource for i in issues] == ["ecs/web/api", "ecs/web/worker"]
+    assert "shared:7" in issues[0].message
+    assert stub.described.count("shared") == 1  # described once, reused by both services
+
+
+def test_no_services_for_cpu_check(aws):
+    assert list(task_no_cpu_reservation(aws, REGION)) == []

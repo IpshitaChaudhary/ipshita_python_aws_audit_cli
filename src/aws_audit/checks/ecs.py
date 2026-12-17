@@ -106,6 +106,47 @@ def single_task_service(session: boto3.Session, region: str) -> Iterator[Issue]:
             )
 
 
+@check(
+    "ecs.task-no-cpu-reservation",
+    "ECS tasks on EC2 reserve CPU",
+    Severity.LOW,
+)
+def task_no_cpu_reservation(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """Services whose tasks reserve no CPU (no task-level or container cpu).
+
+    On the EC2 launch type the scheduler packs tasks onto a host by what
+    they reserve. With no CPU reserved, only memory limits how many tasks
+    share a host, and under load they all fight for the same cores with the
+    minimum share. A traffic peak then shows up as slow responses and
+    failing health checks even though the cluster looks half empty.
+    Fargate-only task definitions are skipped: Fargate requires a CPU size.
+    """
+    ecs = session.client("ecs", region_name=region)
+    verdicts: dict[str, str | None] = {}
+    for name, svc in _active_services(session, region):
+        arn = svc["taskDefinition"]
+        if arn not in verdicts:
+            td = ecs.describe_task_definition(taskDefinition=arn)["taskDefinition"]
+            verdicts[arn] = _cpu_gap(td)
+        if verdicts[arn]:
+            yield Issue(f"ecs/{name}/{svc['serviceName']}", verdicts[arn])
+
+
+def _cpu_gap(td: dict) -> str | None:
+    """Describe the missing reservation for a task definition, or None if CPU is reserved."""
+    compat = td.get("requiresCompatibilities") or ["EC2"]
+    if "EC2" not in compat:
+        return None
+    if int(td.get("cpu") or 0) > 0:
+        return None
+    if sum(int(c.get("cpu") or 0) for c in td.get("containerDefinitions", [])) > 0:
+        return None
+    return (
+        f"task definition {td['family']}:{td['revision']} reserves no CPU; hosts are packed by "
+        "memory only, so tasks starve each other when traffic peaks"
+    )
+
+
 def _active_services(session: boto3.Session, region: str) -> Iterator[tuple[str, dict]]:
     """Yield (cluster name, service) for every ACTIVE service in the region."""
     ecs = session.client("ecs", region_name=region)
