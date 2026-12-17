@@ -27,6 +27,7 @@ so it is safe to run against production.
 | `rds.storage-unencrypted` | high | region | RDS instances without storage encryption |
 | `lambda.deprecated-runtime` | medium | region | functions on runtimes AWS no longer patches (python3.8, nodejs16.x, go1.x, ...) |
 | `lambda.public-url` | high | region | function or alias URLs with `AuthType NONE` (anyone can invoke) |
+| `lambda.sqs-trigger-no-max-concurrency` | medium | region | Enabled SQS triggers with no maximum concurrency: a backlog can scale the function up until whatever it calls downstream is overwhelmed |
 | `cloudfront.origin-not-https` | medium | global | distributions whose custom origins use `http-only` or `match-viewer` (unencrypted CloudFront-to-origin traffic) |
 | `cloudfront.viewer-http-allowed` | medium | global | distributions with a cache behavior (default or path) set to `allow-all`, so visitors can get pages over plain HTTP instead of a redirect |
 | `cloudfront.logging-disabled` | low | global | distributions with standard access logging off, so there is no record of requests, status codes or bots when something goes wrong |
@@ -43,6 +44,7 @@ so it is safe to run against production.
 | `ecs.agent-disconnected` | high | region | ACTIVE ECS container instances whose agent lost contact: no tasks can be placed or stopped there |
 | `ecs.no-circuit-breaker` | medium | region | Rolling-update ECS services without the deployment circuit breaker (or without rollback), so a broken deploy retries forever |
 | `ecs.single-task-service` | medium | region | Replica ECS services with a desired count of 1, so one task or host failure is an outage (scaled-to-0 and DAEMON services skipped) |
+| `ecs.task-no-cpu-reservation` | low | region | Services whose EC2 tasks reserve no CPU (no task-level or container `cpu`), so hosts are packed by memory only and tasks starve each other at peak (Fargate-only task definitions skipped) |
 | `logs.no-retention` | low | region | CloudWatch log groups that never expire (shows GiB stored) |
 | `iam.root-mfa` | critical | global | root user without MFA |
 | `iam.access-key-old` | medium | global | active access keys older than 90 days |
@@ -159,13 +161,16 @@ also needs `budgets:ViewBudget` (the managed policy has no Budgets permissions).
 `ec2:DescribeAddresses`, `ec2:DescribeSecurityGroups`, `cloudtrail:DescribeTrails`, `cloudtrail:GetTrailStatus`,
 `config:DescribeConfigurationRecorderStatus`, `rds:DescribeDBInstances`, `iam:GetAccountSummary`, `iam:ListUsers`,
 `iam:ListAccessKeys`, `iam:GetAccessKeyLastUsed`, `lambda:ListFunctions`, `lambda:GetFunctionConfiguration`, `lambda:ListAliases`, `lambda:GetFunctionUrlConfig`,
+`lambda:ListEventSourceMappings`,
 `elasticloadbalancing:DescribeLoadBalancers`, `elasticloadbalancing:DescribeListeners`, `logs:DescribeLogGroups`,
 `ec2:DescribeSnapshots`, `ec2:DescribeSnapshotAttribute`, `kms:ListKeys`, `kms:DescribeKey`, `kms:GetKeyRotationStatus`, `iam:GetLoginProfile`,
 `iam:ListMFADevices`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy`,
 `iam:ListGroupsForUser`, `iam:ListAttachedGroupPolicies`, `iam:ListGroupPolicies`, `iam:GetGroupPolicy`,
 `iam:ListGroups`, `iam:GetGroup`, `budgets:DescribeBudgets` (action `budgets:ViewBudget`),
 `autoscaling:DescribeAutoScalingGroups`, `application-autoscaling:DescribeScalableTargets`,
-`sns:ListSubscriptions`, `cloudfront:ListDistributions`, `cloudfront:GetDistributionConfig`.
+`sns:ListSubscriptions`, `cloudfront:ListDistributions`, `cloudfront:GetDistributionConfig`,
+`ecs:ListClusters`, `ecs:ListServices`, `ecs:DescribeServices`, `ecs:ListContainerInstances`,
+`ecs:DescribeContainerInstances`, `ecs:DescribeTaskDefinition`.
 
 ## Development
 
