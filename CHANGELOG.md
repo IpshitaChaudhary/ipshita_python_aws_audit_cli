@@ -10,6 +10,13 @@
 - `budgets.none-configured` (medium, global): accounts with no AWS Budget. Needs
   `budgets:ViewBudget`, which the `SecurityAudit` managed policy does not include. A budget in an
   organization's management account can cover a member account without being visible from it.
+- `lambda.sqs-trigger-no-max-concurrency` (medium): enabled SQS triggers with no maximum
+  concurrency. Lambda adds pollers as a queue backs up, so a backlog (a retry storm, a trigger
+  that was switched back on) can run the function hundreds of times at once and hit whatever it
+  calls downstream. Disabled triggers and non-SQS sources are skipped.
+- `ecs.task-no-cpu-reservation` (low): services whose EC2 tasks reserve no CPU, neither at task
+  level nor on any container. Hosts are then packed by memory alone and tasks starve each other
+  when traffic peaks. Fargate-only task definitions are skipped (Fargate requires a CPU size).
 
 ## 0.7.0 - 2026-12-11
 
