@@ -4,7 +4,11 @@ import zipfile
 
 from conftest import REGION
 
-from aws_audit.checks.lambda_ import deprecated_runtime, public_url
+from aws_audit.checks.lambda_ import (
+    deprecated_runtime,
+    public_url,
+    sqs_trigger_no_max_concurrency,
+)
 
 
 def _role(aws):
@@ -121,3 +125,81 @@ def test_public_url_on_alias():
 def test_no_functions(aws):
     assert list(deprecated_runtime(aws, REGION)) == []
     assert list(public_url(aws, REGION)) == []
+
+
+def _queue_arn(aws, name):
+    sqs = aws.client("sqs", region_name=REGION)
+    url = sqs.create_queue(QueueName=name)["QueueUrl"]
+    return sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["QueueArn"])["Attributes"][
+        "QueueArn"
+    ]
+
+
+def test_sqs_trigger_without_max_concurrency_is_flagged(aws):
+    role = _role(aws)
+    _fn(aws, role, "order-sync", "python3.12")
+    _fn(aws, role, "email-sender", "python3.12")
+    _fn(aws, role, "paused-worker", "python3.12")
+    client = aws.client("lambda", region_name=REGION)
+    client.create_event_source_mapping(
+        FunctionName="order-sync", EventSourceArn=_queue_arn(aws, "orders"), BatchSize=10
+    )
+    client.create_event_source_mapping(
+        FunctionName="email-sender",
+        EventSourceArn=_queue_arn(aws, "emails"),
+        ScalingConfig={"MaximumConcurrency": 5},
+    )
+    client.create_event_source_mapping(
+        FunctionName="paused-worker", EventSourceArn=_queue_arn(aws, "paused"), Enabled=False
+    )
+
+    issues = list(sqs_trigger_no_max_concurrency(aws, REGION))
+
+    assert [i.resource for i in issues] == ["order-sync"]
+    assert "queue orders" in issues[0].message
+
+
+class _Mappings:
+    def __init__(self, mappings):
+        self.mappings = mappings
+
+    def client(self, service, region_name):
+        return self
+
+    def get_paginator(self, operation):
+        return self
+
+    def paginate(self):
+        return [{"EventSourceMappings": self.mappings}]
+
+
+def _mapping(uuid, source, state="Enabled", scaling=None):
+    m = {
+        "UUID": uuid,
+        "EventSourceArn": source,
+        "FunctionArn": f"arn:aws:lambda:{REGION}:123456789012:function:{uuid}-fn",
+        "State": state,
+    }
+    if scaling is not None:
+        m["ScalingConfig"] = scaling
+    return m
+
+
+def test_only_enabled_sqs_triggers_count():
+    sqs = f"arn:aws:sqs:{REGION}:123456789012:jobs"
+    stub = _Mappings(
+        [
+            _mapping("a", sqs),
+            _mapping("b", sqs, scaling={}),
+            _mapping("c", sqs, scaling={"MaximumConcurrency": 2}),
+            _mapping("d", sqs, state="Disabled"),
+            _mapping("e", f"arn:aws:kinesis:{REGION}:123456789012:stream/clicks"),
+            _mapping("f", f"arn:aws:dynamodb:{REGION}:123456789012:table/t/stream/2026"),
+        ]
+    )
+    issues = list(sqs_trigger_no_max_concurrency(stub, REGION))
+    assert [i.resource for i in issues] == ["a-fn", "b-fn"]
+
+
+def test_no_triggers(aws):
+    assert list(sqs_trigger_no_max_concurrency(aws, REGION)) == []
