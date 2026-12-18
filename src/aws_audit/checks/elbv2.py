@@ -63,8 +63,8 @@ def load_balancers_without_targets(session: boto3.Session, region: str) -> Itera
             try:
                 groups = elb.describe_target_groups(LoadBalancerArn=arn)["TargetGroups"]
             except ClientError as exc:
-                # Some endpoints answer "not found" instead of an empty list when the
-                # balancer has no listener pointing at a target group.
+                # moto raises this where AWS returns an empty list for a balancer
+                # with no listener pointing at a target group; treat both as "none".
                 if exc.response["Error"]["Code"] != "TargetGroupNotFound":
                     raise
                 groups = []

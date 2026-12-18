@@ -360,3 +360,62 @@ def test_default_security_group_is_never_flagged(aws):
 
     # A fresh account only has the default group of the default VPC.
     assert list(unused_security_groups(aws, REGION)) == []
+
+
+def test_self_referencing_group_is_still_flagged(aws):
+    from aws_audit.checks.ec2 import unused_security_groups
+
+    ec2 = aws.client("ec2", region_name=REGION)
+    vpc = ec2.create_vpc(CidrBlock="10.0.0.0/16")["Vpc"]["VpcId"]
+    cluster = _sg(ec2, vpc, "old-cluster")
+    ec2.authorize_security_group_ingress(
+        GroupId=cluster,
+        IpPermissions=[{"IpProtocol": "-1", "UserIdGroupPairs": [{"GroupId": cluster}]}],
+    )
+
+    issues = list(unused_security_groups(aws, REGION))
+
+    assert [i.resource for i in issues] == [f"{cluster} (old-cluster)"]
+
+
+def test_groups_named_by_idle_scaling_config_and_ecs_service_are_used(aws):
+    from aws_audit.checks.ec2 import unused_security_groups
+
+    ec2 = aws.client("ec2", region_name=REGION)
+    vpc = ec2.create_vpc(CidrBlock="10.0.0.0/16")["Vpc"]["VpcId"]
+    subnet = ec2.create_subnet(VpcId=vpc, CidrBlock="10.0.0.0/24")["Subnet"]["SubnetId"]
+    old_version = _sg(ec2, vpc, "old-template-version")
+    legacy = _sg(ec2, vpc, "launch-config")
+    idle_service = _sg(ec2, vpc, "scaled-to-zero")
+    ec2.create_launch_template(
+        LaunchTemplateName="web-template",
+        LaunchTemplateData={"ImageId": "ami-12345678", "SecurityGroupIds": [old_version]},
+    )
+    ec2.create_launch_template_version(
+        LaunchTemplateName="web-template",
+        LaunchTemplateData={"ImageId": "ami-12345678"},
+    )
+    aws.client("autoscaling", region_name=REGION).create_launch_configuration(
+        LaunchConfigurationName="legacy",
+        ImageId="ami-12345678",
+        InstanceType="t3.micro",
+        SecurityGroups=[legacy],
+    )
+    ecs = aws.client("ecs", region_name=REGION)
+    ecs.create_cluster(clusterName="apps")
+    ecs.register_task_definition(
+        family="web",
+        containerDefinitions=[{"name": "web", "image": "nginx", "memory": 128}],
+    )
+    ecs.create_service(
+        cluster="apps",
+        serviceName="web",
+        taskDefinition="web",
+        desiredCount=0,
+        launchType="EC2",
+        networkConfiguration={
+            "awsvpcConfiguration": {"subnets": [subnet], "securityGroups": [idle_service]}
+        },
+    )
+
+    assert list(unused_security_groups(aws, REGION)) == []

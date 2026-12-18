@@ -21,8 +21,10 @@
   have no listeners and no target groups. Typical leftover of a migration, with the old scaling
   group at 0/0/0. A balancer with only redirect or fixed-response listeners is left alone.
 - `ec2.security-group-unused` (low): security groups that no network interface, launch template
-  (latest or default version) or other group's rule uses. A group kept alive only by another unused
-  group shows up on the next run, after the first is deleted. `default` groups are skipped.
+  version, launch configuration, ECS service or other group's rule uses (a rule pointing a group at
+  itself does not count). Scaled-to-zero services and pinned template versions still count as use.
+  A group kept alive only by another unused group shows up on the next run, after the first is
+  deleted. `default` groups are skipped. Not seen: a VPC Lambda that went Inactive.
 
 ## 0.7.0 - 2026-12-11
 
