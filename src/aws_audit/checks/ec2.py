@@ -251,3 +251,59 @@ def shared_key_pairs(session: boto3.Session, region: str) -> Iterator[Issue]:
             "private key can log in to all of them, and revoking one person means "
             "rotating it everywhere",
         )
+
+
+def _security_groups_in_use(ec2) -> set[str]:
+    """Group ids something depends on: a network interface, a launch template or a rule."""
+    used: set[str] = set()
+    for page in ec2.get_paginator("describe_network_interfaces").paginate():
+        for eni in page["NetworkInterfaces"]:
+            used.update(g["GroupId"] for g in eni.get("Groups", []))
+    for page in ec2.get_paginator("describe_launch_templates").paginate():
+        for template in page["LaunchTemplates"]:
+            versions = ec2.describe_launch_template_versions(
+                LaunchTemplateId=template["LaunchTemplateId"],
+                Versions=["$Latest", "$Default"],
+            )["LaunchTemplateVersions"]
+            for version in versions:
+                data = version["LaunchTemplateData"]
+                used.update(data.get("SecurityGroupIds", []))
+                for nic in data.get("NetworkInterfaces", []):
+                    used.update(nic.get("Groups", []))
+    return used
+
+
+@check(
+    "ec2.security-group-unused",
+    "Security groups are attached to something or referenced by a rule",
+    Severity.LOW,
+)
+def unused_security_groups(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """Old stacks leave their security groups behind, and they pile up by the dozen.
+
+    Free to keep, but each one is a rule set nobody owns, and a stale group can be
+    attached to a new resource by mistake. A group counts as used when a network
+    interface uses it (instances, load balancers, databases, VPC Lambdas and
+    endpoints all have one), when the latest or default version of a launch
+    template names it, or when another group's rules reference it. A group that
+    only another unused group references is therefore reported on the next run,
+    once the first one is deleted. `default` groups cannot be deleted and are skipped.
+    """
+    ec2 = session.client("ec2", region_name=region)
+    groups = [
+        sg
+        for page in ec2.get_paginator("describe_security_groups").paginate()
+        for sg in page["SecurityGroups"]
+    ]
+    used = _security_groups_in_use(ec2)
+    for sg in groups:
+        for rule in sg.get("IpPermissions", []) + sg.get("IpPermissionsEgress", []):
+            used.update(pair["GroupId"] for pair in rule.get("UserIdGroupPairs", []))
+    for sg in groups:
+        if sg["GroupName"] == "default" or sg["GroupId"] in used:
+            continue
+        yield Issue(
+            _label(sg["GroupId"], [{"Key": "Name", "Value": sg["GroupName"]}]),
+            f"security group in {sg['VpcId']} is not used by any network interface or "
+            "launch template and no other group's rules reference it",
+        )
