@@ -17,6 +17,12 @@
 - `ecs.task-no-cpu-reservation` (low): services whose EC2 tasks reserve no CPU, neither at task
   level nor on any container. Hosts are then packed by memory alone and tasks starve each other
   when traffic peaks. Fargate-only task definitions are skipped (Fargate requires a CPU size).
+- `elbv2.no-targets` (low): load balancers whose target groups have no registered target, or that
+  have no listeners and no target groups. Typical leftover of a migration, with the old scaling
+  group at 0/0/0. A balancer with only redirect or fixed-response listeners is left alone.
+- `ec2.security-group-unused` (low): security groups that no network interface, launch template
+  (latest or default version) or other group's rule uses. A group kept alive only by another unused
+  group shows up on the next run, after the first is deleted. `default` groups are skipped.
 
 ## 0.7.0 - 2026-12-11
 
