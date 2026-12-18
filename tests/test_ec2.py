@@ -310,3 +310,53 @@ def test_stopped_instance_in_scaling_group_is_skipped(aws, monkeypatch):
     later = datetime.now(timezone.utc) + timedelta(days=45)
     monkeypatch.setattr(mod, "_now", lambda: later)
     assert list(mod.instance_stopped_long(aws, REGION)) == []
+
+
+def _sg(ec2, vpc, name):
+    return ec2.create_security_group(GroupName=name, Description=name, VpcId=vpc)["GroupId"]
+
+
+def test_unused_security_group_is_flagged_and_used_ones_are_not(aws):
+    from aws_audit.checks.ec2 import unused_security_groups
+
+    ec2 = aws.client("ec2", region_name=REGION)
+    vpc = ec2.create_vpc(CidrBlock="10.0.0.0/16")["Vpc"]["VpcId"]
+    subnet = ec2.create_subnet(VpcId=vpc, CidrBlock="10.0.0.0/24")["Subnet"]["SubnetId"]
+    attached = _sg(ec2, vpc, "attached")
+    referenced = _sg(ec2, vpc, "referenced")
+    in_template = _sg(ec2, vpc, "in-template")
+    leftover = _sg(ec2, vpc, "old-stack")
+    ec2.run_instances(
+        ImageId="ami-12345678",
+        MinCount=1,
+        MaxCount=1,
+        SubnetId=subnet,
+        SecurityGroupIds=[attached],
+    )
+    ec2.authorize_security_group_ingress(
+        GroupId=attached,
+        IpPermissions=[
+            {
+                "IpProtocol": "tcp",
+                "FromPort": 6379,
+                "ToPort": 6379,
+                "UserIdGroupPairs": [{"GroupId": referenced}],
+            }
+        ],
+    )
+    ec2.create_launch_template(
+        LaunchTemplateName="lt",
+        LaunchTemplateData={"ImageId": "ami-12345678", "SecurityGroupIds": [in_template]},
+    )
+
+    issues = list(unused_security_groups(aws, REGION))
+
+    assert [i.resource for i in issues] == [f"{leftover} (old-stack)"]
+    assert vpc in issues[0].message
+
+
+def test_default_security_group_is_never_flagged(aws):
+    from aws_audit.checks.ec2 import unused_security_groups
+
+    # A fresh account only has the default group of the default VPC.
+    assert list(unused_security_groups(aws, REGION)) == []
