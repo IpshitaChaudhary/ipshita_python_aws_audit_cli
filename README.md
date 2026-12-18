@@ -18,7 +18,7 @@ so it is safe to run against production.
 | `secretsmanager.secret-unused` | low | region | Secrets not read for 90 days (or never read since creation): leftover live credentials nobody owns that still bill monthly |
 | `ec2.unattached-eip` | low | region | Elastic IPs not attached to anything (billed while idle) |
 | `ec2.unattached-volume` | low | region | EBS volumes in `available` state (billed while idle) |
-| `ec2.security-group-unused` | low | region | Security groups no network interface, launch template or other group's rule uses: leftovers of old stacks that pile up (`default` groups skipped) |
+| `ec2.security-group-unused` | low | region | Security groups that no network interface, launch template version, launch configuration, ECS service or other group's rule uses: leftovers of old stacks that pile up (`default` groups skipped). Confirm before deleting: an idle VPC Lambda has no network interface |
 | `ec2.snapshot-public` | critical | region | EBS snapshots any AWS account can restore |
 | `ec2.shared-key-pair` | medium | region | one key pair launched on 3+ instances: a shared login that is hard to revoke when someone leaves |
 | `ec2.sg-admin-port-open` | high | region | SSH, RDP or database ports open to `0.0.0.0/0` or `::/0`; **critical** for all-traffic rules |

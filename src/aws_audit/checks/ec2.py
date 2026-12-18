@@ -253,23 +253,46 @@ def shared_key_pairs(session: boto3.Session, region: str) -> Iterator[Issue]:
         )
 
 
-def _security_groups_in_use(ec2) -> set[str]:
-    """Group ids something depends on: a network interface, a launch template or a rule."""
+def _security_groups_in_use(session: boto3.Session, region: str) -> set[str]:
+    """Group ids that something depends on, even while it has no network interface.
+
+    Network interfaces cover everything running (instances, load balancers, databases,
+    VPC Lambdas and endpoints). Launch templates, launch configurations and ECS services
+    can name a group while scaled to zero, so they are read too. Every launch template
+    version counts, because a scaling group may be pinned to an old one.
+    """
+    ec2 = session.client("ec2", region_name=region)
     used: set[str] = set()
     for page in ec2.get_paginator("describe_network_interfaces").paginate():
         for eni in page["NetworkInterfaces"]:
             used.update(g["GroupId"] for g in eni.get("Groups", []))
     for page in ec2.get_paginator("describe_launch_templates").paginate():
         for template in page["LaunchTemplates"]:
-            versions = ec2.describe_launch_template_versions(
-                LaunchTemplateId=template["LaunchTemplateId"],
-                Versions=["$Latest", "$Default"],
-            )["LaunchTemplateVersions"]
-            for version in versions:
-                data = version["LaunchTemplateData"]
-                used.update(data.get("SecurityGroupIds", []))
-                for nic in data.get("NetworkInterfaces", []):
-                    used.update(nic.get("Groups", []))
+            versions = ec2.get_paginator("describe_launch_template_versions").paginate(
+                LaunchTemplateId=template["LaunchTemplateId"]
+            )
+            for version_page in versions:
+                for version in version_page["LaunchTemplateVersions"]:
+                    data = version["LaunchTemplateData"]
+                    used.update(data.get("SecurityGroupIds", []))
+                    for nic in data.get("NetworkInterfaces", []):
+                        used.update(nic.get("Groups", []))
+    autoscaling = session.client("autoscaling", region_name=region)
+    for page in autoscaling.get_paginator("describe_launch_configurations").paginate():
+        for config in page["LaunchConfigurations"]:
+            used.update(config.get("SecurityGroups", []))
+    ecs = session.client("ecs", region_name=region)
+    for cluster_page in ecs.get_paginator("list_clusters").paginate():
+        for cluster in cluster_page["clusterArns"]:
+            for service_page in ecs.get_paginator("list_services").paginate(cluster=cluster):
+                arns = service_page["serviceArns"]
+                for i in range(0, len(arns), 10):
+                    described = ecs.describe_services(cluster=cluster, services=arns[i : i + 10])
+                    for service in described["services"]:
+                        awsvpc = service.get("networkConfiguration", {}).get(
+                            "awsvpcConfiguration", {}
+                        )
+                        used.update(awsvpc.get("securityGroups", []))
     return used
 
 
@@ -283,11 +306,15 @@ def unused_security_groups(session: boto3.Session, region: str) -> Iterator[Issu
 
     Free to keep, but each one is a rule set nobody owns, and a stale group can be
     attached to a new resource by mistake. A group counts as used when a network
-    interface uses it (instances, load balancers, databases, VPC Lambdas and
-    endpoints all have one), when the latest or default version of a launch
-    template names it, or when another group's rules reference it. A group that
-    only another unused group references is therefore reported on the next run,
-    once the first one is deleted. `default` groups cannot be deleted and are skipped.
+    interface, a launch template version, a launch configuration or an ECS service
+    names it, or when another group's rules reference it (a rule that points a
+    group at itself does not count). A group that only another unused group
+    references is therefore reported on the next run, once the first one is
+    deleted. `default` groups cannot be deleted and are skipped.
+
+    Not seen, so confirm before deleting: a VPC Lambda that went Inactive after a
+    long idle (its network interfaces are reclaimed), and groups named only in
+    infrastructure code that has not been applied yet.
     """
     ec2 = session.client("ec2", region_name=region)
     groups = [
@@ -295,10 +322,14 @@ def unused_security_groups(session: boto3.Session, region: str) -> Iterator[Issu
         for page in ec2.get_paginator("describe_security_groups").paginate()
         for sg in page["SecurityGroups"]
     ]
-    used = _security_groups_in_use(ec2)
+    used = _security_groups_in_use(session, region)
     for sg in groups:
         for rule in sg.get("IpPermissions", []) + sg.get("IpPermissionsEgress", []):
-            used.update(pair["GroupId"] for pair in rule.get("UserIdGroupPairs", []))
+            used.update(
+                pair["GroupId"]
+                for pair in rule.get("UserIdGroupPairs", [])
+                if pair["GroupId"] != sg["GroupId"]
+            )
     for sg in groups:
         if sg["GroupName"] == "default" or sg["GroupId"] in used:
             continue
