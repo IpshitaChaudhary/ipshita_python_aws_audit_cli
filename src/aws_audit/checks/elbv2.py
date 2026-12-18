@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 import boto3
+from botocore.exceptions import ClientError
 
 from aws_audit.models import Issue, Severity
 from aws_audit.registry import check
@@ -38,3 +39,54 @@ def http_not_redirected(session: boto3.Session, region: str) -> Iterator[Issue]:
                         f"HTTP listener on port {listener['Port']} serves traffic instead of "
                         "redirecting to HTTPS",
                     )
+
+
+@check(
+    "elbv2.no-targets",
+    "Load balancers have something registered behind them",
+    Severity.LOW,
+)
+def load_balancers_without_targets(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """A load balancer bills every hour, whether or not it serves anyone.
+
+    Typical leftovers: the old stack after a migration, with its scaling group
+    at 0/0/0, or a service that was scaled to zero and forgotten. Flags a load
+    balancer when it has target groups but none of them has a registered target,
+    or when it has neither target groups nor listeners. A balancer that only has
+    redirect or fixed-response listeners (no target groups) is a legitimate
+    design and is left alone.
+    """
+    elb = session.client("elbv2", region_name=region)
+    for page in elb.get_paginator("describe_load_balancers").paginate():
+        for lb in page["LoadBalancers"]:
+            arn = lb["LoadBalancerArn"]
+            try:
+                groups = elb.describe_target_groups(LoadBalancerArn=arn)["TargetGroups"]
+            except ClientError as exc:
+                # Some endpoints answer "not found" instead of an empty list when the
+                # balancer has no listener pointing at a target group.
+                if exc.response["Error"]["Code"] != "TargetGroupNotFound":
+                    raise
+                groups = []
+            created = lb["CreatedTime"].date().isoformat()
+            if not groups:
+                if not elb.describe_listeners(LoadBalancerArn=arn)["Listeners"]:
+                    yield Issue(
+                        lb["LoadBalancerName"],
+                        f"{lb['Type']} load balancer has no listeners and no target groups "
+                        f"(created {created}); it bills hourly while doing nothing",
+                    )
+                continue
+            registered = any(
+                elb.describe_target_health(TargetGroupArn=g["TargetGroupArn"])[
+                    "TargetHealthDescriptions"
+                ]
+                for g in groups
+            )
+            if not registered:
+                yield Issue(
+                    lb["LoadBalancerName"],
+                    f"{lb['Type']} load balancer has {len(groups)} target group(s) and no "
+                    f"registered targets (created {created}); it bills hourly while serving "
+                    "nobody",
+                )
