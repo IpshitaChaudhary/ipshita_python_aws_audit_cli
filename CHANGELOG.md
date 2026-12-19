@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Added
+- `ecs.task-secret-ref-malformed` (high, or medium when no service runs the revision): task
+  definitions whose secret or log-option `valueFrom` ECS cannot resolve, so tasks stop with
+  `TaskFailedToStart`. Reported: an empty value, whitespace or a line break around it, two ARNs
+  pasted into one value, an ARN for a service other than Secrets Manager or SSM, an incomplete
+  ARN, and a Secrets Manager ARN with more than `key:stage:version` after the name. Valid forms
+  (names, partial ARNs, `:KEY::`, SSM, other partitions) are left alone. Revisions that services
+  run are scanned, and so is the latest revision of every family: a deployment circuit breaker
+  rolls the service back and hides the broken revision until the next deploy. Whether the secret
+  exists, or holds the JSON key, is not checked, because that needs reading secret values.
 - `iam.readonly-group-has-write` (high, global): groups whose name says read-only, view or audit
   but that also hold a FullAccess / ReadWrite managed policy or an inline policy with write
   actions. Self-service statements scoped to `${aws:username}` (a user managing their own keys) are

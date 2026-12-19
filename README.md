@@ -47,6 +47,7 @@ so it is safe to run against production.
 | `ecs.no-circuit-breaker` | medium | region | Rolling-update ECS services without the deployment circuit breaker (or without rollback), so a broken deploy retries forever |
 | `ecs.single-task-service` | medium | region | Replica ECS services with a desired count of 1, so one task or host failure is an outage (scaled-to-0 and DAEMON services skipped) |
 | `ecs.task-no-cpu-reservation` | low | region | Services whose EC2 tasks reserve no CPU (no task-level or container `cpu`), so hosts are packed by memory only and tasks starve each other at peak (Fargate-only task definitions skipped) |
+| `ecs.task-secret-ref-malformed` | high | region | ECS task definitions whose secret or log-option `valueFrom` cannot resolve (empty, padded with whitespace, two ARNs in one value, wrong service, incomplete or over-long ARN), so tasks stop with TaskFailedToStart; also scans each family's latest revision (medium when no service uses it yet), because a circuit-breaker rollback hides a broken one |
 | `logs.no-retention` | low | region | CloudWatch log groups that never expire (shows GiB stored) |
 | `iam.root-mfa` | critical | global | root user without MFA |
 | `iam.access-key-old` | medium | global | active access keys older than 90 days |
