@@ -1,13 +1,17 @@
 import json
 
+import pytest
 from conftest import REGION
 
 from aws_audit.checks.ecs import (
+    _bad_value_from,
     agent_disconnected,
     no_circuit_breaker,
     single_task_service,
     task_no_cpu_reservation,
+    task_secret_ref_malformed,
 )
+from aws_audit.models import Severity
 
 CLUSTER = f"arn:aws:ecs:{REGION}:123456789012:cluster/web"
 
@@ -256,3 +260,170 @@ def test_cpu_reservation_shapes_and_shared_task_definition():
 
 def test_no_services_for_cpu_check(aws):
     assert list(task_no_cpu_reservation(aws, REGION)) == []
+
+
+SM = "arn:aws:secretsmanager:eu-west-1:123456789012:secret:prod/db-AbCdEf"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        f"{SM}:password::",
+        SM,
+        "arn:aws:secretsmanager:eu-west-1:123456789012:secret:prod/db",  # partial ARN
+        f"{SM}:password:AWSPREVIOUS:",
+        f"{SM}:password::0123abcd-0123-0123-0123-0123456789ab",
+        "arn:aws:secretsmanager:eu-west-1:123456789012:secret:learn-AbCdEf:learn::",
+        "prod/db",
+        "/prod/db/password",
+        "arn:aws:ssm:eu-west-1:123456789012:parameter/prod/db",
+        "arn:aws-cn:secretsmanager:cn-north-1:123456789012:secret:prod/db-AbCdEf:password::",
+        "arn:aws-us-gov:ssm:us-gov-west-1:123456789012:parameter/a",
+    ],
+)
+def test_valid_secret_references_are_left_alone(value):
+    assert _bad_value_from(value) is None
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("", "empty"),
+        ("   ", "empty"),
+        (f" {SM}:password::", "whitespace"),
+        (f"{SM}:password::\n", "whitespace"),
+        (f"{SM}:password::{SM}:password::", "more than one ARN"),  # the real incident
+        ("arn:aws:secretsmanager:eu-west-1:123456789012", "incomplete"),
+        ("arn:aws:secretsmanager:eu-west-1:123456789012:secret:", "does not name a secret"),
+        ("arn:aws:secretsmanager:eu-west-1:123456789012:parameter/x", "does not name a secret"),
+        (f"{SM}:password:AWSCURRENT:0123:extra", "more than key:stage:version"),
+        ("arn:aws:s3:::bucket", "points at s3"),
+        ("arn:aws:ssm:eu-west-1:123456789012:document/x", "no parameter"),
+    ],
+)
+def test_broken_secret_references_say_what_is_wrong(value, expected):
+    assert expected in _bad_value_from(value)
+
+
+class _RevisionStub(_TaskDefStub):
+    """Add the paginated list of ACTIVE task definitions to the task definition stub."""
+
+    operation = ""
+
+    def get_paginator(self, operation):
+        self.operation = operation
+        return self
+
+    def paginate(self, **kwargs):
+        if self.operation == "list_task_definitions":
+            assert kwargs == {"status": "ACTIVE"}
+            return [{"taskDefinitionArns": list(self.task_defs)}]
+        return super().paginate(**kwargs)
+
+
+def _rev(family, revision, secrets=(), options=()):
+    arn = f"arn:aws:ecs:{REGION}:123456789012:task-definition/{family}:{revision}"
+    container = {
+        "name": "web",
+        "secrets": [{"name": n, "valueFrom": v} for n, v in secrets],
+        "logConfiguration": {
+            "logDriver": "splunk",
+            "secretOptions": [{"name": n, "valueFrom": v} for n, v in options],
+        },
+    }
+    return arn, {"family": family, "revision": revision, "containerDefinitions": [container]}
+
+
+def test_secret_references_in_use_and_in_latest_revisions():
+    doubled = f"{SM}:password::{SM}:password::"
+    good = [("DB_PASS", f"{SM}:password::")]
+    revisions = dict(
+        [
+            _rev("api", 1, good),
+            _rev("api", 2, good + [("API_KEY", doubled)]),  # latest, nothing runs it: rolled back
+            _rev("worker", 1, [("TOKEN", "arn:aws:s3:::bucket")]),  # old and unused: ignored
+            _rev("worker", 2, good, options=[("splunk-token", "")]),  # latest, a log option
+            _rev("job", 3, [("A", doubled), ("B", " x")]),  # in use by two services
+        ]
+    )
+    arn = lambda family, rev: f"arn:aws:ecs:{REGION}:123456789012:task-definition/{family}:{rev}"  # noqa: E731
+    services = [
+        {"serviceName": "api", "status": "ACTIVE", "taskDefinition": arn("api", 1)},
+        {"serviceName": "job-a", "status": "ACTIVE", "taskDefinition": arn("job", 3)},
+        {"serviceName": "job-b", "status": "ACTIVE", "taskDefinition": arn("job", 3)},
+        {"serviceName": "gone", "status": "INACTIVE", "taskDefinition": arn("worker", 1)},
+    ]
+    stub = _RevisionStub(services, revisions)
+
+    issues = list(task_secret_ref_malformed(stub, REGION))
+
+    by_resource = {}
+    for i in issues:
+        by_resource.setdefault(i.resource, []).append(i)
+    assert sorted(by_resource) == [
+        "ecs-task-definition/api:2",
+        "ecs-task-definition/job:3",
+        "ecs-task-definition/worker:2",
+    ]
+    (api,) = by_resource["ecs-task-definition/api:2"]
+    assert api.severity == Severity.MEDIUM
+    assert "secret 'API_KEY'" in api.message
+    assert "latest revision, no service uses it yet" in api.message
+    assert "TaskFailedToStart" in api.message
+    assert "123456789012" not in api.message  # the ARN is not echoed
+
+    job = by_resource["ecs-task-definition/job:3"]
+    assert [i.severity for i in job] == [Severity.HIGH, Severity.HIGH]
+    assert all("used by service web/job-a, web/job-b" in i.message for i in job)
+
+    (worker,) = by_resource["ecs-task-definition/worker:2"]
+    assert "log option 'splunk-token' has an empty valueFrom" in worker.message
+    # the shared revision is described once, and the old unused revision never
+    assert stub.described.count(arn("job", 3)) == 1
+    assert arn("worker", 1) not in stub.described
+
+
+def test_clean_task_definitions_report_nothing():
+    revisions = dict([_rev("api", 1, [("DB", f"{SM}:password::")]), _rev("api", 2)])
+    services = [
+        {
+            "serviceName": "api",
+            "status": "ACTIVE",
+            "taskDefinition": f"arn:aws:ecs:{REGION}:123456789012:task-definition/api:2",
+        }
+    ]
+    assert list(task_secret_ref_malformed(_RevisionStub(services, revisions), REGION)) == []
+
+
+def test_moto_broken_latest_revision_behind_a_good_service(aws):
+    ecs = aws.client("ecs", region_name=REGION)
+    ecs.create_cluster(clusterName="web")
+
+    def register(family, secrets):
+        ecs.register_task_definition(
+            family=family,
+            containerDefinitions=[
+                {
+                    "name": "app",
+                    "image": "nginx",
+                    "memory": 128,
+                    "secrets": [{"name": n, "valueFrom": v} for n, v in secrets],
+                }
+            ],
+        )
+
+    register("app", [("DB", f"{SM}:password::")])
+    register("app", [("DB", f"{SM}:password::{SM}:password::")])
+    register("ok", [("DB", f"{SM}:password::")])
+    ecs.create_service(cluster="web", serviceName="app", taskDefinition="app:1", desiredCount=0)
+
+    issues = list(task_secret_ref_malformed(aws, REGION))
+
+    assert [(i.resource, i.severity) for i in issues] == [
+        ("ecs-task-definition/app:2", Severity.MEDIUM)
+    ]
+    assert "container 'app' secret 'DB'" in issues[0].message
+
+
+def test_no_task_definitions_for_secret_reference_check(aws):
+    assert list(task_secret_ref_malformed(aws, REGION)) == []

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 
 import boto3
@@ -145,6 +146,111 @@ def _cpu_gap(td: dict) -> str | None:
         f"task definition {td['family']}:{td['revision']} reserves no CPU; hosts are packed by "
         "memory only, so tasks starve each other when traffic peaks"
     )
+
+
+# "arn:" that starts a value or follows a ":" is a new ARN; "learn:" inside a name is not.
+_ARN_START = re.compile(r"(?:^|(?<=:))arn:")
+# arn:aws:secretsmanager:REGION:ACCOUNT:secret:NAME[:JSON_KEY[:VERSION_STAGE[:VERSION_ID]]]
+_MAX_SECRET_ARN_PARTS = 10
+
+
+@check(
+    "ecs.task-secret-ref-malformed",
+    "ECS task definitions have well-formed secret references",
+    Severity.HIGH,
+)
+def task_secret_ref_malformed(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """Task definitions with a secret `valueFrom` that ECS cannot resolve.
+
+    A task whose secret cannot be fetched never starts: it stops with
+    TaskFailedToStart before the container runs. A revision is scanned when a
+    service uses it, and also when it is the latest revision of its family. The
+    second case matters because a deployment circuit breaker rolls the service
+    back to the previous revision, which hides the broken one until the next
+    person deploys it. HIGH when a service uses the revision, MEDIUM when none
+    does.
+
+    Only shapes that are certainly broken are reported, so valid forms (a
+    secret name, a partial ARN, `:KEY::`, `:KEY:STAGE:`, SSM parameter names
+    and ARNs, any partition) never show up: an empty value, leading or trailing
+    whitespace or a line break, more than one ARN pasted into one value, an ARN
+    for a service other than Secrets Manager or SSM, an incomplete ARN, and a
+    Secrets Manager ARN with more fields than the format has. Whether the
+    secret exists, or holds the JSON key, is not checked: that would mean
+    reading secret values.
+    """
+    ecs = session.client("ecs", region_name=region)
+    used_by: dict[str, list[str]] = {}
+    for cluster, svc in _active_services(session, region):
+        used_by.setdefault(svc["taskDefinition"], []).append(f"{cluster}/{svc['serviceName']}")
+
+    scan = set(used_by) | _latest_revisions(ecs)
+    found: list[Issue] = []
+    for arn in scan:
+        td = ecs.describe_task_definition(taskDefinition=arn)["taskDefinition"]
+        services = sorted(used_by.get(arn, []))
+        for where, problem in _secret_ref_problems(td):
+            tail = (
+                f"; used by service {', '.join(services)}"
+                if services
+                else "; latest revision, no service uses it yet"
+            )
+            found.append(
+                Issue(
+                    f"ecs-task-definition/{td['family']}:{td['revision']}",
+                    f"{where} {problem}; tasks stop with TaskFailedToStart{tail}",
+                    Severity.HIGH if services else Severity.MEDIUM,
+                )
+            )
+    yield from sorted(found, key=lambda i: (i.resource, i.message))
+
+
+def _latest_revisions(ecs) -> set[str]:
+    """ARN of the highest ACTIVE revision of every task definition family."""
+    best: dict[str, tuple[int, str]] = {}
+    for page in ecs.get_paginator("list_task_definitions").paginate(status="ACTIVE"):
+        for arn in page["taskDefinitionArns"]:
+            family, _, revision = arn.rsplit("/", 1)[-1].rpartition(":")
+            if int(revision) > best.get(family, (0, ""))[0]:
+                best[family] = (int(revision), arn)
+    return {arn for _, arn in best.values()}
+
+
+def _secret_ref_problems(td: dict) -> Iterator[tuple[str, str]]:
+    """Yield (where, what is wrong) for each broken secret reference in a task definition."""
+    for container in td.get("containerDefinitions", []):
+        refs = [("secret", s) for s in container.get("secrets", [])]
+        options = (container.get("logConfiguration") or {}).get("secretOptions", [])
+        refs += [("log option", s) for s in options]
+        for kind, ref in refs:
+            problem = _bad_value_from(ref.get("valueFrom", ""))
+            if problem:
+                yield f"container '{container['name']}' {kind} '{ref['name']}'", problem
+
+
+def _bad_value_from(value: str) -> str | None:
+    """Say what is wrong with a secret `valueFrom`, or None if it may be valid."""
+    if not value.strip():
+        return "has an empty valueFrom"
+    if value != value.strip() or "\n" in value or "\r" in value:
+        return "has whitespace or a line break around the valueFrom"
+    if len(_ARN_START.findall(value)) > 1:
+        return "has more than one ARN in the valueFrom (pasted twice?)"
+    if not value.startswith("arn:"):
+        return None  # a bare secret or parameter name
+    parts = value.split(":")
+    if len(parts) < 6 or not parts[5]:
+        return "has an incomplete ARN as the valueFrom"
+    service, resource = parts[2], parts[5]
+    if service == "secretsmanager":
+        if resource != "secret" or len(parts) < 7 or not parts[6]:
+            return "has a Secrets Manager ARN that does not name a secret"
+        if len(parts) > _MAX_SECRET_ARN_PARTS:
+            return "has a Secrets Manager ARN with more than key:stage:version after the name"
+        return None
+    if service == "ssm":
+        return None if resource.startswith("parameter") else "has an SSM ARN that is no parameter"
+    return f"points at {service or 'an empty service'}; ECS reads only Secrets Manager and SSM"
 
 
 def _active_services(session: boto3.Session, region: str) -> Iterator[tuple[str, dict]]:
