@@ -261,3 +261,49 @@ def test_write_group_not_named_read_only_is_ignored(aws_managed_policies):
         PolicyArn="arn:aws:iam::aws:policy/SecretsManagerReadWrite",
     )
     assert list(iam_checks.readonly_groups_with_write(aws, REGION)) == []
+
+
+READ_DOC = json.dumps(
+    {
+        "Version": "2012-10-17",
+        "Statement": [{"Effect": "Allow", "Action": "s3:Get*", "Resource": "*"}],
+    }
+)
+
+
+def _policy(iam, name):
+    return iam.create_policy(PolicyName=name, PolicyDocument=READ_DOC)["Policy"]["Arn"]
+
+
+def test_direct_policies_are_flagged_and_group_policies_are_not(aws):
+    iam = aws.client("iam", region_name=REGION)
+    iam.create_group(GroupName="readers")
+    iam.attach_group_policy(GroupName="readers", PolicyArn=_policy(iam, "group-read"))
+    for name in ("via-group", "nothing", "direct", "inline-only"):
+        iam.create_user(UserName=name)
+    iam.add_user_to_group(GroupName="readers", UserName="via-group")
+    iam.attach_user_policy(UserName="direct", PolicyArn=_policy(iam, "direct-read"))
+    iam.put_user_policy(UserName="inline-only", PolicyName="mine", PolicyDocument=READ_DOC)
+
+    issues = {i.resource: i for i in iam_checks.users_with_direct_policies(aws, REGION)}
+
+    assert sorted(issues) == ["direct", "inline-only"]
+    assert "1 policy attached directly (direct-read)" in issues["direct"].message
+    assert "(mine (inline))" in issues["inline-only"].message
+    assert "put them in a group" in issues["direct"].message
+
+
+def test_direct_policies_list_is_shortened_and_counts_both_kinds(aws):
+    iam = aws.client("iam", region_name=REGION)
+    iam.create_user(UserName="busy")
+    for n in ("a", "b", "c"):
+        iam.attach_user_policy(UserName="busy", PolicyArn=_policy(iam, f"p-{n}"))
+    iam.put_user_policy(UserName="busy", PolicyName="x", PolicyDocument=READ_DOC)
+
+    (issue,) = iam_checks.users_with_direct_policies(aws, REGION)
+
+    assert "4 policies attached directly (p-a, p-b, p-c, +1 more)" in issue.message
+
+
+def test_no_users_for_direct_policy_check(aws):
+    assert list(iam_checks.users_with_direct_policies(aws, REGION)) == []
