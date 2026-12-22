@@ -38,9 +38,11 @@ so it is safe to run against production.
 | `elbv2.no-targets` | low | region | Load balancers whose target groups have no registered targets (or that have no listeners at all): billed hourly while serving nobody; redirect-only balancers are skipped |
 | `elbv2.http-not-redirected` | medium | region | ALB HTTP listeners that serve traffic instead of redirecting to HTTPS |
 | `kms.rotation-disabled` | medium | region | customer-managed symmetric KMS keys without automatic rotation |
+| `apprunner.single-instance` | medium | region | RUNNING App Runner services whose scaling configuration keeps a minimum of one instance (the default), so one instance failure is an outage until the replacement is up |
 | `autoscaling.scaling-suspended` | medium | region | Auto Scaling groups or ECS/DynamoDB/RDS scaling targets left with scale-in (or scale-out) paused, e.g. after a sale |
 | `autoscaling.launch-template-imdsv1` | high | region | Auto Scaling groups whose launch template still allows IMDSv1, so every new instance comes back without IMDSv2 |
 | `autoscaling.warm-pool-running` | low | region | Auto Scaling groups whose warm pool is in the Running state, so its spare instances are billed like running servers while serving no traffic (a Stopped pool costs only the disks); delete or stop the pool after the peak |
+| `autoscaling.at-max-capacity` | medium | region | EC2 Auto Scaling groups and ECS services that scale between a minimum and a maximum but already run at the maximum, so more load adds nothing (fixed-size targets skipped; a hit during a real peak is expected) |
 | `sns.subscription-pending` | medium | region | SNS subscriptions never confirmed; **high** when nobody on the topic is confirmed (alarms reach no one) |
 | `sqs.no-dead-letter-queue` | medium | region | queues with no redrive policy (poison messages retried until they expire); **high** when the configured DLQ was deleted |
 | `sqs.dlq-has-messages` | high | region | Dead-letter queues that hold messages: work that failed repeatedly and that nothing will retry |
@@ -57,6 +59,7 @@ so it is safe to run against production.
 | `iam.user-inactive` | medium | global | users who can still sign in (password or active key) but have not for 90 days: leftover access after someone leaves |
 | `iam.user-admin-access` | high | global | users with AdministratorAccess / IAMFullAccess (direct, via group or inline `*`); **critical** if the user also has an active access key |
 | `iam.readonly-group-has-write` | high | global | groups named read-only / view / audit that also carry a FullAccess or ReadWrite policy (or inline write actions): the name says one thing, the access says another |
+| `iam.user-direct-policy` | low | global | Users with managed or inline policies attached directly instead of through a group, so access follows the person and hides from group reviews |
 | `budgets.none-configured` | medium | global | accounts with no AWS Budget at all, so a runaway service is first seen on the monthly invoice |
 
 Run `aws-audit list-checks` for the current list.
@@ -174,7 +177,8 @@ also needs `budgets:ViewBudget` (the managed policy has no Budgets permissions).
 `autoscaling:DescribeAutoScalingGroups`, `application-autoscaling:DescribeScalableTargets`,
 `sns:ListSubscriptions`, `cloudfront:ListDistributions`, `cloudfront:GetDistributionConfig`,
 `ecs:ListClusters`, `ecs:ListServices`, `ecs:DescribeServices`, `ecs:ListContainerInstances`,
-`ecs:DescribeContainerInstances`, `ecs:DescribeTaskDefinition`.
+`ecs:DescribeContainerInstances`, `ecs:DescribeTaskDefinition`, `ecs:ListTaskDefinitions`,
+`apprunner:ListServices`, `apprunner:DescribeService`, `apprunner:DescribeAutoScalingConfiguration`.
 
 ## Development
 

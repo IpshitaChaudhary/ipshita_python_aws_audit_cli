@@ -3,6 +3,19 @@
 ## Unreleased
 
 ### Added
+- `iam.user-direct-policy` (low, global): users with managed or inline policies attached directly
+  instead of through a group. Access then follows the person, hides from group reviews and is
+  easy to forget when someone changes teams or leaves. In an account whose groups are empty it
+  is the sign that access is not managed through them at all.
+- `apprunner.single-instance` (medium): RUNNING App Runner services whose scaling configuration
+  keeps a minimum of one instance, which is the default. If that instance fails (an AWS-side stop,
+  a crash) the service has nothing to answer requests until the replacement is up. Paused services
+  and ones being created or deleted are skipped. New service module; the `SecurityAudit` policy
+  already includes the three calls it needs.
+- `autoscaling.at-max-capacity` (medium): EC2 Auto Scaling groups and ECS services that scale
+  between a minimum and a maximum but already run at the maximum, so a rise in load adds nothing.
+  Fixed-size targets (minimum equal to maximum) are skipped. It is a point-in-time reading: a hit
+  during a real peak is expected, a hit on a quiet day means the ceiling is too low.
 - `autoscaling.warm-pool-running` (low): Auto Scaling groups whose warm pool is in the Running
   state. A Running pool keeps its spare instances powered on, so each one is billed like a
   server while it serves no traffic; a Stopped pool keeps the same instances ready for the cost
