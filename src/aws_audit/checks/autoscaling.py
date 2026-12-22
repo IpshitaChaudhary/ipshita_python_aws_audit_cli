@@ -122,6 +122,64 @@ def warm_pool_running(session: boto3.Session, region: str) -> Iterator[Issue]:
             )
 
 
+@check(
+    "autoscaling.at-max-capacity",
+    "Auto Scaling groups and ECS services are not pinned at their maximum",
+    Severity.MEDIUM,
+)
+def at_max_capacity(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """Scaling targets already running at their ceiling, so more load adds nothing.
+
+    A group or service that scales between a minimum and a maximum is meant to
+    grow when load rises. One that already sits at its maximum cannot: requests
+    queue or fail until someone raises the limit by hand. It is a point-in-time
+    reading, so a hit during a real peak is expected; a hit on a quiet day means
+    the ceiling was set too low (or capacity was raised by hand to the limit
+    before an event). Fixed-size targets (minimum equal to maximum) are skipped.
+    Covers EC2 Auto Scaling groups and ECS services with a scalable target.
+    """
+    asg = session.client("autoscaling", region_name=region)
+    for page in asg.get_paginator("describe_auto_scaling_groups").paginate():
+        for group in page["AutoScalingGroups"]:
+            low, high = group["MinSize"], group["MaxSize"]
+            want = group["DesiredCapacity"]
+            if low < high and want >= high:
+                yield Issue(
+                    f"asg/{group['AutoScalingGroupName']}",
+                    f"desired capacity {want} is the maximum ({high}); if load rises no "
+                    "instance is added; raise the maximum or confirm that is the ceiling",
+                )
+    yield from _ecs_services_at_max(session, region)
+
+
+def _ecs_services_at_max(session: boto3.Session, region: str) -> Iterator[Issue]:
+    aas = session.client("application-autoscaling", region_name=region)
+    ecs = session.client("ecs", region_name=region)
+    by_cluster: dict[str, dict[str, dict]] = {}
+    pages = aas.get_paginator("describe_scalable_targets").paginate(
+        ServiceNamespace="ecs", ScalableDimension="ecs:service:DesiredCount"
+    )
+    for page in pages:
+        for target in page["ScalableTargets"]:
+            if target["MinCapacity"] >= target["MaxCapacity"]:
+                continue
+            _, cluster, service = target["ResourceId"].split("/", 2)  # service/<cluster>/<name>
+            by_cluster.setdefault(cluster, {})[service] = target
+    for cluster, targets in sorted(by_cluster.items()):
+        names = sorted(targets)
+        for start in range(0, len(names), 10):  # describe_services takes 10 at a time
+            resp = ecs.describe_services(cluster=cluster, services=names[start : start + 10])
+            for svc in sorted(resp["services"], key=lambda s: s["serviceName"]):
+                target = targets[svc["serviceName"]]
+                if svc["desiredCount"] >= target["MaxCapacity"]:
+                    yield Issue(
+                        f"ecs/{target['ResourceId']}",
+                        f"desired count {svc['desiredCount']} is the maximum "
+                        f"({target['MaxCapacity']}); if load rises no task is added; "
+                        "raise the maximum or confirm that is the ceiling",
+                    )
+
+
 def _template_spec(group: dict) -> dict | None:
     """The launch template an ASG launches from, directly or via a mixed instances policy."""
     if group.get("LaunchTemplate"):
