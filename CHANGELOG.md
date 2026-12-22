@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Added
+- `autoscaling.warm-pool-running` (low): Auto Scaling groups whose warm pool is in the Running
+  state. A Running pool keeps its spare instances powered on, so each one is billed like a
+  server while it serves no traffic; a Stopped pool keeps the same instances ready for the cost
+  of their disks. Running is the right choice for a planned peak because instances join fastest,
+  so the finding is the reminder to delete the pool or switch it to Stopped once the peak is
+  over. Pools being deleted are skipped. Read from the group description, so no extra call and
+  no new permission.
 - `ecs.task-secret-ref-malformed` (high, or medium when no service runs the revision): task
   definitions whose secret or log-option `valueFrom` ECS cannot resolve, so tasks stop with
   `TaskFailedToStart`. Reported: an empty value, whitespace or a line break around it, two ARNs

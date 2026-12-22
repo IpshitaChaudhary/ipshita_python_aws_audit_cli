@@ -40,6 +40,7 @@ so it is safe to run against production.
 | `kms.rotation-disabled` | medium | region | customer-managed symmetric KMS keys without automatic rotation |
 | `autoscaling.scaling-suspended` | medium | region | Auto Scaling groups or ECS/DynamoDB/RDS scaling targets left with scale-in (or scale-out) paused, e.g. after a sale |
 | `autoscaling.launch-template-imdsv1` | high | region | Auto Scaling groups whose launch template still allows IMDSv1, so every new instance comes back without IMDSv2 |
+| `autoscaling.warm-pool-running` | low | region | Auto Scaling groups whose warm pool is in the Running state, so its spare instances are billed like running servers while serving no traffic (a Stopped pool costs only the disks); delete or stop the pool after the peak |
 | `sns.subscription-pending` | medium | region | SNS subscriptions never confirmed; **high** when nobody on the topic is confirmed (alarms reach no one) |
 | `sqs.no-dead-letter-queue` | medium | region | queues with no redrive policy (poison messages retried until they expire); **high** when the configured DLQ was deleted |
 | `sqs.dlq-has-messages` | high | region | Dead-letter queues that hold messages: work that failed repeatedly and that nothing will retry |
