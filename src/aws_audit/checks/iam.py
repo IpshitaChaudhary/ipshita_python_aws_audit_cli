@@ -230,6 +230,48 @@ def users_with_admin_access(session: boto3.Session, region: str) -> Iterator[Iss
             yield Issue(name, f"admin/IAM-write access on the user ({'; '.join(grants)})")
 
 
+@check(
+    "iam.user-direct-policy",
+    "IAM users get their permissions from groups, not directly",
+    Severity.LOW,
+    scope="global",
+)
+def users_with_direct_policies(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """Policies attached straight to a user, instead of to a group the user belongs to.
+
+    A direct attachment is access that follows the person, not the role. It is
+    invisible when you review the groups, it is easy to forget when the person
+    changes teams or leaves, and it is how a user ends up with more than the group
+    they sit in would give. In an account whose groups are empty, this is the
+    sign that access is not managed through them at all. Both managed policies
+    and inline policies count.
+    """
+    iam = session.client("iam", region_name=region)
+    for user in _users(iam):
+        name = user["UserName"]
+        attached = [
+            p["PolicyName"]
+            for page in iam.get_paginator("list_attached_user_policies").paginate(UserName=name)
+            for p in page["AttachedPolicies"]
+        ]
+        inline = [
+            f"{n} (inline)"
+            for page in iam.get_paginator("list_user_policies").paginate(UserName=name)
+            for n in page["PolicyNames"]
+        ]
+        policies = sorted(attached) + sorted(inline)
+        if not policies:
+            continue
+        shown = ", ".join(policies[:3]) + (
+            f", +{len(policies) - 3} more" if len(policies) > 3 else ""
+        )
+        yield Issue(
+            name,
+            f"{len(policies)} polic{'y' if len(policies) == 1 else 'ies'} attached directly "
+            f"({shown}); put them in a group so access follows the role, not the person",
+        )
+
+
 READONLY_NAME_TOKENS = {"view", "viewer", "viewers", "viewonly", "auditor", "auditors", "audit"}
 WRITE_POLICY_NAME = re.compile(r"FullAccess|ReadWrite|PowerUser|Administrator", re.IGNORECASE)
 WRITE_ACTION_VERBS = (
