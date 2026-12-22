@@ -1,6 +1,10 @@
 from conftest import REGION
 
-from aws_audit.checks.autoscaling import launch_template_imdsv1, scaling_suspended
+from aws_audit.checks.autoscaling import (
+    launch_template_imdsv1,
+    scaling_suspended,
+    warm_pool_running,
+)
 
 AMI = "ami-12c6146b"
 
@@ -97,3 +101,71 @@ def test_launch_template_allowing_imdsv1_is_flagged(aws):
 
 def test_no_groups_no_issues(aws):
     assert list(launch_template_imdsv1(aws, REGION)) == []
+
+
+def test_running_warm_pool_is_flagged_and_other_pools_are_not(aws):
+    asg = _group(aws, "sale")
+    _group(aws, "cheap")
+    _group(aws, "default-mode")
+    _group(aws, "no-pool")
+    asg.put_warm_pool(AutoScalingGroupName="sale", PoolState="Running", MinSize=2)
+    asg.put_warm_pool(AutoScalingGroupName="cheap", PoolState="Stopped", MinSize=2)
+    asg.put_warm_pool(AutoScalingGroupName="default-mode", MinSize=2)  # AWS default: Stopped
+
+    issues = list(warm_pool_running(aws, REGION))
+
+    assert [i.resource for i in issues] == ["asg/sale"]
+    assert "warm pool is Running" in issues[0].message
+    assert "delete the pool or switch it to Stopped" in issues[0].message
+
+
+class _GroupsStub:
+    """Serve describe_auto_scaling_groups directly: moto does not report pool size or status."""
+
+    def __init__(self, groups):
+        self.groups = groups
+        self.pages = 0
+
+    def client(self, service, region_name):
+        return self
+
+    def get_paginator(self, operation):
+        assert operation == "describe_auto_scaling_groups"
+        return self
+
+    def paginate(self):
+        self.pages += 1
+        return [{"AutoScalingGroups": self.groups[:2]}, {"AutoScalingGroups": self.groups[2:]}]
+
+
+def _pool_group(name, state="Running", status=None, size=None):
+    pool = {"MinSize": 2, "PoolState": state}
+    if status:
+        pool["Status"] = status
+    group = {"AutoScalingGroupName": name, "WarmPoolConfiguration": pool}
+    if size is not None:
+        group["WarmPoolSize"] = size
+    return group
+
+
+def test_warm_pool_size_status_and_paging():
+    stub = _GroupsStub(
+        [
+            _pool_group("a", size=2),
+            _pool_group("deleting", status="PendingDelete", size=2),
+            _pool_group("b"),  # size not reported
+            {"AutoScalingGroupName": "plain"},  # no WarmPoolConfiguration key at all
+            _pool_group("hibernated", state="Hibernated", size=3),
+        ]
+    )
+
+    issues = {i.resource: i.message for i in warm_pool_running(stub, REGION)}
+
+    assert sorted(issues) == ["asg/a", "asg/b"]  # groups on the second page are reached
+    assert "holds 2 instance(s)" in issues["asg/a"]
+    assert "holds its instances" in issues["asg/b"]
+    assert stub.pages == 1
+
+
+def test_no_groups_for_warm_pool_check(aws):
+    assert list(warm_pool_running(aws, REGION)) == []

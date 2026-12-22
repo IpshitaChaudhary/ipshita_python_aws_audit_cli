@@ -91,6 +91,37 @@ def scaling_suspended(session: boto3.Session, region: str) -> Iterator[Issue]:
             yield Issue(f"{namespace}/{target['ResourceId']}", msg)
 
 
+@check(
+    "autoscaling.warm-pool-running",
+    "Auto Scaling warm pools are not left running",
+    Severity.LOW,
+)
+def warm_pool_running(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """Warm pools in the Running state, kept warm for a peak and never switched back.
+
+    A Running pool keeps its spare instances powered on, so each one is billed
+    like any other server while it serves no traffic. A Stopped pool keeps the
+    same instances ready for the cost of their disks only. Running is the right
+    choice for a planned peak (a sale) because the instances join fastest, so the
+    finding is the reminder to delete the pool, or switch it to Stopped, once the
+    peak is over. Pools being deleted are skipped. A pool that does not state
+    its mode is Stopped.
+    """
+    asg = session.client("autoscaling", region_name=region)
+    for page in asg.get_paginator("describe_auto_scaling_groups").paginate():
+        for group in page["AutoScalingGroups"]:
+            pool = group.get("WarmPoolConfiguration") or {}
+            if pool.get("PoolState") != "Running" or pool.get("Status") == "PendingDelete":
+                continue
+            size = group.get("WarmPoolSize")
+            held = f"{size} instance(s)" if size is not None else "its instances"
+            yield Issue(
+                f"asg/{group['AutoScalingGroupName']}",
+                f"warm pool is Running and holds {held}, each billed as a running server while "
+                "it serves no traffic; delete the pool or switch it to Stopped after the peak",
+            )
+
+
 def _template_spec(group: dict) -> dict | None:
     """The launch template an ASG launches from, directly or via a mixed instances policy."""
     if group.get("LaunchTemplate"):
