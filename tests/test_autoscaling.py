@@ -1,6 +1,7 @@
 from conftest import REGION
 
 from aws_audit.checks.autoscaling import (
+    at_max_capacity,
     launch_template_imdsv1,
     scaling_suspended,
     warm_pool_running,
@@ -169,3 +170,58 @@ def test_warm_pool_size_status_and_paging():
 
 def test_no_groups_for_warm_pool_check(aws):
     assert list(warm_pool_running(aws, REGION)) == []
+
+
+def test_asg_pinned_at_its_maximum_is_flagged(aws):
+    asg = _group(aws, "full")
+    for name in ("half", "fixed", "empty"):
+        _group(aws, name)
+    asg.update_auto_scaling_group(AutoScalingGroupName="full", DesiredCapacity=2)
+    asg.update_auto_scaling_group(AutoScalingGroupName="half", DesiredCapacity=1)
+    asg.update_auto_scaling_group(
+        AutoScalingGroupName="fixed", MinSize=2, MaxSize=2, DesiredCapacity=2
+    )
+
+    issues = list(at_max_capacity(aws, REGION))
+
+    assert [i.resource for i in issues] == ["asg/full"]
+    assert "desired capacity 2 is the maximum (2)" in issues[0].message
+    assert "no instance is added" in issues[0].message
+
+
+def test_ecs_service_pinned_at_its_maximum_is_flagged(aws):
+    ecs = aws.client("ecs", region_name=REGION)
+    aas = aws.client("application-autoscaling", region_name=REGION)
+    ecs.create_cluster(clusterName="prod")
+    ecs.register_task_definition(
+        family="app", containerDefinitions=[{"name": "app", "image": "nginx", "memory": 128}]
+    )
+    # name: (running tasks, minimum, maximum, has a scalable target)
+    services = {
+        "api": (3, 1, 3, True),  # at its maximum
+        "web": (2, 1, 3, True),  # room to grow
+        "fixed": (2, 2, 2, True),  # fixed size on purpose
+        "manual": (5, 0, 0, False),  # no scalable target: nothing to compare with
+    }
+    for name, (running, low, high, scaled) in services.items():
+        ecs.create_service(
+            cluster="prod", serviceName=name, taskDefinition="app", desiredCount=running
+        )
+        if scaled:
+            aas.register_scalable_target(
+                ServiceNamespace="ecs",
+                ResourceId=f"service/prod/{name}",
+                ScalableDimension="ecs:service:DesiredCount",
+                MinCapacity=low,
+                MaxCapacity=high,
+            )
+
+    issues = list(at_max_capacity(aws, REGION))
+
+    assert [i.resource for i in issues] == ["ecs/service/prod/api"]
+    assert "desired count 3 is the maximum (3)" in issues[0].message
+    assert "no task is added" in issues[0].message
+
+
+def test_nothing_to_scale_for_max_capacity_check(aws):
+    assert list(at_max_capacity(aws, REGION)) == []
