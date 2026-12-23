@@ -1,6 +1,10 @@
 from conftest import REGION
 
-from aws_audit.checks.elbv2 import http_not_redirected, load_balancers_without_targets
+from aws_audit.checks.elbv2 import (
+    access_logs_disabled,
+    http_not_redirected,
+    load_balancers_without_targets,
+)
 
 
 def _alb(aws, name):
@@ -117,3 +121,55 @@ def test_load_balancer_with_nothing_attached_is_flagged(aws):
 
     assert [i.resource for i in issues] == ["bare"]
     assert "no listeners" in issues[0].message
+
+
+def test_alb_without_access_logs_is_flagged(aws):
+    _alb(aws, "quiet-alb")
+
+    issues = list(access_logs_disabled(aws, REGION))
+
+    assert [i.resource for i in issues] == ["quiet-alb"]
+    assert "access logging off" in issues[0].message
+
+
+def test_alb_with_access_logs_on_is_not_flagged(aws):
+    aws.client("s3", region_name=REGION).create_bucket(
+        Bucket="alb-logs", CreateBucketConfiguration={"LocationConstraint": REGION}
+    )
+    elb, lb, _ = _alb(aws, "logged-alb")
+    elb.modify_load_balancer_attributes(
+        LoadBalancerArn=lb,
+        Attributes=[
+            {"Key": "access_logs.s3.enabled", "Value": "true"},
+            {"Key": "access_logs.s3.bucket", "Value": "alb-logs"},
+        ],
+    )
+
+    assert list(access_logs_disabled(aws, REGION)) == []
+
+
+def test_only_the_alb_without_logs_is_named_and_network_lb_is_skipped(aws):
+    aws.client("s3", region_name=REGION).create_bucket(
+        Bucket="alb-logs", CreateBucketConfiguration={"LocationConstraint": REGION}
+    )
+    elb, lb, _ = _alb(aws, "logged-alb")
+    elb.modify_load_balancer_attributes(
+        LoadBalancerArn=lb,
+        Attributes=[
+            {"Key": "access_logs.s3.enabled", "Value": "true"},
+            {"Key": "access_logs.s3.bucket", "Value": "alb-logs"},
+        ],
+    )
+    _alb(aws, "silent-alb")
+    ec2 = aws.client("ec2", region_name=REGION)
+    vpc = ec2.create_vpc(CidrBlock="10.1.0.0/16")["Vpc"]["VpcId"]
+    subnet = ec2.create_subnet(VpcId=vpc, CidrBlock="10.1.0.0/24")["Subnet"]["SubnetId"]
+    elb.create_load_balancer(Name="plain-nlb", Subnets=[subnet], Type="network")
+
+    issues = list(access_logs_disabled(aws, REGION))
+
+    assert [i.resource for i in issues] == ["silent-alb"]
+
+
+def test_no_load_balancers_means_no_access_log_findings(aws):
+    assert list(access_logs_disabled(aws, REGION)) == []
