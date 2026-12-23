@@ -54,6 +54,12 @@
   itself does not count). Scaled-to-zero services and pinned template versions still count as use.
   A group kept alive only by another unused group shows up on the next run, after the first is
   deleted. `default` groups are skipped. Not seen: a VPC Lambda that went Inactive.
+- `elbv2.access-logs-disabled` (medium): Application Load Balancers with access logging off.
+  The balancer is often the only place real client addresses are visible, since a web server
+  behind it usually logs the balancer's own private address. With logging off, "who still calls
+  this service?" has no answer, and enabling it later only helps from that day on. Network
+  balancers are skipped (their logs cover TLS connections only). The `SecurityAudit` policy
+  already includes the call it needs.
 
 ## 0.7.0 - 2026-12-11
 

@@ -37,6 +37,7 @@ so it is safe to run against production.
 | `cloudwatch.alarm-no-data` | low | region | Alarms in INSUFFICIENT_DATA for over 24 hours, usually a wrong metric or a replaced resource, so they can never fire |
 | `elbv2.no-targets` | low | region | Load balancers whose target groups have no registered targets (or that have no listeners at all): billed hourly while serving nobody; redirect-only balancers are skipped |
 | `elbv2.http-not-redirected` | medium | region | ALB HTTP listeners that serve traffic instead of redirecting to HTTPS |
+| `elbv2.access-logs-disabled` | medium | region | Application Load Balancers with access logging off, so requests and real client addresses are not recorded (network balancers are skipped) |
 | `kms.rotation-disabled` | medium | region | customer-managed symmetric KMS keys without automatic rotation |
 | `apprunner.single-instance` | medium | region | RUNNING App Runner services whose scaling configuration keeps a minimum of one instance (the default), so one instance failure is an outage until the replacement is up |
 | `autoscaling.scaling-suspended` | medium | region | Auto Scaling groups or ECS/DynamoDB/RDS scaling targets left with scale-in (or scale-out) paused, e.g. after a sale |
@@ -169,7 +170,7 @@ also needs `budgets:ViewBudget` (the managed policy has no Budgets permissions).
 `config:DescribeConfigurationRecorderStatus`, `rds:DescribeDBInstances`, `iam:GetAccountSummary`, `iam:ListUsers`,
 `iam:ListAccessKeys`, `iam:GetAccessKeyLastUsed`, `lambda:ListFunctions`, `lambda:GetFunctionConfiguration`, `lambda:ListAliases`, `lambda:GetFunctionUrlConfig`,
 `lambda:ListEventSourceMappings`,
-`elasticloadbalancing:DescribeLoadBalancers`, `elasticloadbalancing:DescribeListeners`, `logs:DescribeLogGroups`,
+`elasticloadbalancing:DescribeLoadBalancers`, `elasticloadbalancing:DescribeListeners`, `elasticloadbalancing:DescribeLoadBalancerAttributes`, `logs:DescribeLogGroups`,
 `ec2:DescribeSnapshots`, `ec2:DescribeSnapshotAttribute`, `kms:ListKeys`, `kms:DescribeKey`, `kms:GetKeyRotationStatus`, `iam:GetLoginProfile`,
 `iam:ListMFADevices`, `iam:ListAttachedUserPolicies`, `iam:ListUserPolicies`, `iam:GetUserPolicy`,
 `iam:ListGroupsForUser`, `iam:ListAttachedGroupPolicies`, `iam:ListGroupPolicies`, `iam:GetGroupPolicy`,
