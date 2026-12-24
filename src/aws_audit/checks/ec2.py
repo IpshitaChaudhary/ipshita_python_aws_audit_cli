@@ -151,6 +151,82 @@ def instance_stopped_long(session: boto3.Session, region: str) -> Iterator[Issue
                     )
 
 
+# A base image this old has seen years of OS releases and security fixes.
+AMI_MAX_AGE = timedelta(days=730)
+_AMI_CHUNK = 200  # image ids per describe_images call
+
+
+def _ami_created(value: str) -> datetime:
+    # CreationDate ends in "Z", which datetime.fromisoformat rejects before Python 3.11.
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _some(items: list[str], shown: int = 3) -> str:
+    extra = len(items) - shown
+    return ", ".join(items[:shown]) + (f" and {extra} more" if extra > 0 else "")
+
+
+@check(
+    "ec2.instance-old-ami",
+    "Running instances are not built from very old base images",
+    Severity.LOW,
+)
+def instance_old_ami(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """Flag base images (AMIs) that are over two years old, or that cannot be found.
+
+    A server can stay healthy on an old image if someone patches it in place, so
+    this is a prompt to check, not proof of a problem. But an old image usually
+    means an operating system that has gone out of support, and a server nobody
+    has rebuilt in years. One issue per image, listing the instances on it.
+
+    An image that cannot be found is reported too: it may be deleted, or no
+    longer shared with this account, and either way an identical replacement
+    server cannot be launched from it. Only running instances are looked at.
+    """
+    ec2 = session.client("ec2", region_name=region)
+    users: dict[str, list[str]] = {}
+    pages = ec2.get_paginator("describe_instances").paginate(
+        Filters=[{"Name": "instance-state-name", "Values": ["running"]}]
+    )
+    for page in pages:
+        for res in page["Reservations"]:
+            for inst in res["Instances"]:
+                label = _label(inst["InstanceId"], inst.get("Tags"))
+                users.setdefault(inst["ImageId"], []).append(label)
+
+    # Filter instead of ImageIds: asking for a missing id raises for the whole call.
+    found: dict[str, dict] = {}
+    ids = sorted(users)
+    for i in range(0, len(ids), _AMI_CHUNK):
+        chunk = ids[i : i + _AMI_CHUNK]
+        resp = ec2.describe_images(Filters=[{"Name": "image-id", "Values": chunk}])
+        for image in resp["Images"]:
+            found[image["ImageId"]] = image
+
+    cutoff = _now() - AMI_MAX_AGE
+    for image_id in ids:
+        servers = users[image_id]
+        count = f"{len(servers)} running instance{'s' if len(servers) != 1 else ''}"
+        image = found.get(image_id)
+        if image is None:
+            yield Issue(
+                image_id,
+                "image no longer exists or is not shared with this account, so its age is "
+                f"unknown and an identical replacement cannot be launched; used by {count} "
+                f"({_some(servers)})",
+            )
+            continue
+        created = _ami_created(image["CreationDate"])
+        if created <= cutoff:
+            name = image.get("Name", "")
+            yield Issue(
+                f"{image_id} ({name})" if name else image_id,
+                f"base image is {(_now() - created).days:,} days old; used by {count} "
+                f"({_some(servers)}). Check that its operating system is still supported "
+                "and patched",
+            )
+
+
 # Ports that should never be reachable from the whole internet.
 ADMIN_PORTS = {
     22: "SSH",
