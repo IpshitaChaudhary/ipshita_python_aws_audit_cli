@@ -419,3 +419,91 @@ def test_groups_named_by_idle_scaling_config_and_ecs_service_are_used(aws):
     )
 
     assert list(unused_security_groups(aws, REGION)) == []
+
+
+def _running(aws, image=AMI, name=None):
+    extra = {}
+    if name:
+        extra["TagSpecifications"] = [
+            {"ResourceType": "instance", "Tags": [{"Key": "Name", "Value": name}]}
+        ]
+    ec2 = aws.client("ec2", region_name=REGION)
+    inst = ec2.run_instances(ImageId=image, MinCount=1, MaxCount=1, **extra)["Instances"][0]
+    return inst["InstanceId"]
+
+
+def _pretend_image_is_old(monkeypatch, mod):
+    """moto stamps its images with today's date, so fix both clocks."""
+    from datetime import datetime, timezone
+
+    now = datetime(2026, 12, 24, tzinfo=timezone.utc)
+    created = datetime(2021, 3, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(mod, "_now", lambda: now)
+    monkeypatch.setattr(mod, "_ami_created", lambda value: created)
+    return f"{(now - created).days:,} days old"
+
+
+def test_fresh_image_is_not_flagged(aws):
+    from aws_audit.checks import ec2 as mod
+
+    _running(aws)
+    assert list(mod.instance_old_ami(aws, REGION)) == []
+
+
+def test_old_image_is_one_issue_listing_its_instances(aws, monkeypatch):
+    from aws_audit.checks import ec2 as mod
+
+    first = _running(aws, name="legacy-api")
+    _running(aws)
+    _running(aws)
+    age = _pretend_image_is_old(monkeypatch, mod)
+    issues = list(mod.instance_old_ami(aws, REGION))
+    assert len(issues) == 1
+    assert issues[0].resource.startswith(AMI)
+    assert age in issues[0].message
+    assert "3 running instances" in issues[0].message
+    assert f"{first} (legacy-api)" in issues[0].message
+
+
+def test_many_instances_on_one_old_image_are_summarised(aws, monkeypatch):
+    from aws_audit.checks import ec2 as mod
+
+    for _ in range(5):
+        _running(aws)
+    _pretend_image_is_old(monkeypatch, mod)
+    (issue,) = mod.instance_old_ami(aws, REGION)
+    assert "5 running instances" in issue.message
+    assert "and 2 more" in issue.message
+
+
+def test_missing_image_is_reported_and_does_not_break_the_check(aws):
+    from aws_audit.checks import ec2 as mod
+
+    ec2 = aws.client("ec2", region_name=REGION)
+    source = _running(aws)  # healthy instance on a current image, same region
+    image = ec2.create_image(InstanceId=source, Name="golden")["ImageId"]
+    _running(aws, image=image)
+    ec2.deregister_image(ImageId=image)
+    issues = list(mod.instance_old_ami(aws, REGION))
+    assert [i.resource for i in issues] == [image]
+    assert "no longer exists or is not shared" in issues[0].message
+    assert "1 running instance (" in issues[0].message
+
+
+def test_stopped_instances_are_not_looked_at(aws, monkeypatch):
+    from aws_audit.checks import ec2 as mod
+
+    iid = _running(aws)
+    aws.client("ec2", region_name=REGION).stop_instances(InstanceIds=[iid])
+    _pretend_image_is_old(monkeypatch, mod)
+    assert list(mod.instance_old_ami(aws, REGION)) == []
+
+
+def test_image_creation_date_with_z_suffix_parses():
+    from datetime import datetime, timezone
+
+    from aws_audit.checks.ec2 import _ami_created
+
+    assert _ami_created("2021-03-01T10:20:30.000Z") == datetime(
+        2021, 3, 1, 10, 20, 30, tzinfo=timezone.utc
+    )
