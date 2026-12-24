@@ -60,6 +60,13 @@
   this service?" has no answer, and enabling it later only helps from that day on. Network
   balancers are skipped (their logs cover TLS connections only). The `SecurityAudit` policy
   already includes the call it needs.
+- `ec2.instance-old-ami` (low): running instances whose base image (AMI) is more than two years
+  old, or can no longer be found. An old image usually means an operating system that has gone
+  out of support and a server nobody has rebuilt in years. It can still be healthy if it is
+  patched in place, so this is a prompt to check, not proof. One line per image, listing the
+  instances on it. An image that no longer exists, or is no longer shared with the account, is
+  reported too: its age is unknown and an identical replacement cannot be launched from it.
+  Stopped instances are skipped. The `SecurityAudit` policy already includes the two calls it needs.
 
 ## 0.7.0 - 2026-12-11
 
