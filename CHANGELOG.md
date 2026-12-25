@@ -67,6 +67,14 @@
   instances on it. An image that no longer exists, or is no longer shared with the account, is
   reported too: its age is unknown and an identical replacement cannot be launched from it.
   Stopped instances are skipped. The `SecurityAudit` policy already includes the two calls it needs.
+- `savingsplans.low-utilization` (medium, global): active Savings Plans that used less than 90% of
+  their commitment over the last 30 days. The commitment is billed every hour whether or not
+  anything uses it, and a plan cannot be cancelled, so the message gives the unused amount, the
+  monthly rate and what is still to come until the plan ends. A typical cause is servers moved to
+  another instance family while the plan still covers the old one. Reads one Cost Explorer
+  response per 30-day window (about $0.01) and needs `ce:GetSavingsPlansUtilizationDetails`, which
+  `SecurityAudit` does not include. In an organization run it against the paying account: a
+  member account may see no plan data and then reports nothing. New module.
 
 ## 0.7.0 - 2026-12-11
 

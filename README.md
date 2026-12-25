@@ -63,6 +63,7 @@ so it is safe to run against production.
 | `iam.readonly-group-has-write` | high | global | groups named read-only / view / audit that also carry a FullAccess or ReadWrite policy (or inline write actions): the name says one thing, the access says another |
 | `iam.user-direct-policy` | low | global | Users with managed or inline policies attached directly instead of through a group, so access follows the person and hides from group reviews |
 | `budgets.none-configured` | medium | global | accounts with no AWS Budget at all, so a runaway service is first seen on the monthly invoice |
+| `savingsplans.low-utilization` | medium | global | Savings Plans that used less than 90% of their commitment over the last 30 days: the hourly commitment is billed anyway and cannot be cancelled, so the unused part is money lost until the plan ends |
 
 Run `aws-audit list-checks` for the current list.
 
@@ -162,8 +163,10 @@ Use `--fail-on critical` to only fail on the worst findings, or `--fail-on none`
 
 ## Permissions
 
-The AWS managed policy `SecurityAudit` covers every check except `budgets.none-configured`, which
-also needs `budgets:ViewBudget` (the managed policy has no Budgets permissions). The exact calls are:
+The AWS managed policy `SecurityAudit` covers every check except two that need an extra permission:
+`budgets.none-configured` needs `budgets:ViewBudget` and `savingsplans.low-utilization` needs
+`ce:GetSavingsPlansUtilizationDetails` (the managed policy has neither, and Cost Explorer charges
+about $0.01 for each call, one per scan). The exact calls are:
 `ec2:DescribeRegions`, `ec2:DescribeVolumes`, `ec2:DescribeInstances`, `ec2:DescribeImages`,
 `ec2:GetEbsEncryptionByDefault`, `sts:GetCallerIdentity`, `s3:ListAllMyBuckets`,
 `s3:GetAccountPublicAccessBlock`, `s3:GetBucketPublicAccessBlock`, `s3:GetBucketPolicyStatus`,
@@ -180,7 +183,8 @@ also needs `budgets:ViewBudget` (the managed policy has no Budgets permissions).
 `sns:ListSubscriptions`, `cloudfront:ListDistributions`, `cloudfront:GetDistributionConfig`,
 `ecs:ListClusters`, `ecs:ListServices`, `ecs:DescribeServices`, `ecs:ListContainerInstances`,
 `ecs:DescribeContainerInstances`, `ecs:DescribeTaskDefinition`, `ecs:ListTaskDefinitions`,
-`apprunner:ListServices`, `apprunner:DescribeService`, `apprunner:DescribeAutoScalingConfiguration`.
+`apprunner:ListServices`, `apprunner:DescribeService`, `apprunner:DescribeAutoScalingConfiguration`,
+`ce:GetSavingsPlansUtilizationDetails`.
 
 ## Development
 
