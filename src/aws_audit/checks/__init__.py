@@ -16,6 +16,7 @@ from aws_audit.checks import (  # noqa: F401
     logs,
     rds,
     s3,
+    savingsplans,
     secretsmanager,
     sns,
     sqs,
