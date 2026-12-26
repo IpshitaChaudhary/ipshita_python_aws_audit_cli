@@ -75,6 +75,14 @@
   response per 30-day window (about $0.01) and needs `ce:GetSavingsPlansUtilizationDetails`, which
   `SecurityAudit` does not include. In an organization run it against the paying account: a
   member account may see no plan data and then reports nothing. New module.
+- `ec2.nat-gateway-unused` (low): available NAT gateways that no route table sends traffic to, or
+  that are referenced only by route tables attached to nothing (no subnet, no gateway, not the
+  main table), the leftover of a cleanup that removed the subnets but not the gateway. A gateway
+  bills per hour and per GB processed even when idle, and deleting it does not release its
+  Elastic IP, so the message names the address. Use is judged by routes, not traffic: a gateway
+  serving a rarely-run job can look idle in the metrics and still be needed. Not seen: a route
+  table attached to a subnet with nothing in it counts as use. Gateways under a day old are
+  skipped. The `SecurityAudit` policy already covers the two calls it needs (`ec2:Describe*`).
 
 ## 0.7.0 - 2026-12-11
 
