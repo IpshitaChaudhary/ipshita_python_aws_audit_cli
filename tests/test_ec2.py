@@ -507,3 +507,102 @@ def test_image_creation_date_with_z_suffix_parses():
     assert _ami_created("2021-03-01T10:20:30.000Z") == datetime(
         2021, 3, 1, 10, 20, 30, tzinfo=timezone.utc
     )
+
+
+def _nat_stack(ec2, name="shared-nat"):
+    """A VPC with one subnet and a NAT gateway; returns (vpc id, subnet id, gateway id)."""
+    vpc = ec2.create_vpc(CidrBlock="10.0.0.0/16")["Vpc"]["VpcId"]
+    subnet = ec2.create_subnet(VpcId=vpc, CidrBlock="10.0.1.0/24")["Subnet"]["SubnetId"]
+    eip = ec2.allocate_address(Domain="vpc")["AllocationId"]
+    nat = ec2.create_nat_gateway(
+        SubnetId=subnet,
+        AllocationId=eip,
+        TagSpecifications=[
+            {"ResourceType": "natgateway", "Tags": [{"Key": "Name", "Value": name}]}
+        ],
+    )["NatGateway"]["NatGatewayId"]
+    return vpc, subnet, nat
+
+
+def _route_via(ec2, table, nat):
+    ec2.create_route(RouteTableId=table, DestinationCidrBlock="0.0.0.0/0", NatGatewayId=nat)
+
+
+def _nat_issues(aws, monkeypatch, days=3):
+    """Run the check three days from now, so a freshly created gateway is not 'too new'."""
+    from datetime import datetime, timedelta, timezone
+
+    from aws_audit.checks import ec2 as mod
+
+    later = datetime.now(timezone.utc) + timedelta(days=days)
+    monkeypatch.setattr(mod, "_now", lambda: later)
+    return list(mod.unused_nat_gateways(aws, REGION))
+
+
+def test_nat_gateway_with_no_route_is_flagged(aws, monkeypatch):
+    ec2 = aws.client("ec2", region_name=REGION)
+    _, _, nat = _nat_stack(ec2)
+    issues = _nat_issues(aws, monkeypatch)
+    assert [i.resource for i in issues] == [f"{nat} (shared-nat)"]
+    message = issues[0].message
+    assert "no route table sends traffic to it" in message
+    assert "public NAT gateway created" in message
+    assert "release its Elastic IP (" in message  # the address is named, so it can be found
+    assert "billed per hour and per GB" in message
+
+
+def test_nat_gateway_routed_from_the_main_table_is_clean(aws, monkeypatch):
+    ec2 = aws.client("ec2", region_name=REGION)
+    vpc, _, nat = _nat_stack(ec2)
+    main = ec2.describe_route_tables(
+        Filters=[
+            {"Name": "vpc-id", "Values": [vpc]},
+            {"Name": "association.main", "Values": ["true"]},
+        ]
+    )["RouteTables"][0]["RouteTableId"]
+    _route_via(ec2, main, nat)
+    assert _nat_issues(aws, monkeypatch) == []
+
+
+def test_nat_gateway_routed_from_a_subnet_table_is_clean(aws, monkeypatch):
+    ec2 = aws.client("ec2", region_name=REGION)
+    vpc, subnet, nat = _nat_stack(ec2)
+    table = ec2.create_route_table(VpcId=vpc)["RouteTable"]["RouteTableId"]
+    _route_via(ec2, table, nat)
+    ec2.associate_route_table(RouteTableId=table, SubnetId=subnet)
+    assert _nat_issues(aws, monkeypatch) == []
+
+
+def test_nat_gateway_routed_only_from_an_unattached_table_is_flagged(aws, monkeypatch):
+    ec2 = aws.client("ec2", region_name=REGION)
+    vpc, _, nat = _nat_stack(ec2)
+    table = ec2.create_route_table(VpcId=vpc)["RouteTable"]["RouteTableId"]
+    _route_via(ec2, table, nat)  # the subnets that used it are gone; the table was left behind
+    issues = _nat_issues(aws, monkeypatch)
+    assert [i.resource for i in issues] == [f"{nat} (shared-nat)"]
+    assert "attached to no subnet" in issues[0].message
+
+
+def test_one_attached_table_is_enough_to_keep_the_gateway(aws, monkeypatch):
+    ec2 = aws.client("ec2", region_name=REGION)
+    vpc, subnet, nat = _nat_stack(ec2)
+    for attach in (False, True):
+        table = ec2.create_route_table(VpcId=vpc)["RouteTable"]["RouteTableId"]
+        _route_via(ec2, table, nat)
+        if attach:
+            ec2.associate_route_table(RouteTableId=table, SubnetId=subnet)
+    assert _nat_issues(aws, monkeypatch) == []
+
+
+def test_new_and_deleted_nat_gateways_are_skipped(aws, monkeypatch):
+    ec2 = aws.client("ec2", region_name=REGION)
+    _nat_stack(ec2, "just-created")
+    assert _nat_issues(aws, monkeypatch, days=0) == []  # under a day old: routes may be coming
+    _, _, gone = _nat_stack(ec2, "removed")
+    ec2.delete_nat_gateway(NatGatewayId=gone)
+    flagged = [i.resource for i in _nat_issues(aws, monkeypatch)]
+    assert len(flagged) == 1 and "just-created" in flagged[0]
+
+
+def test_no_nat_gateways_means_no_findings(aws, monkeypatch):
+    assert _nat_issues(aws, monkeypatch) == []
