@@ -414,3 +414,80 @@ def unused_security_groups(session: boto3.Session, region: str) -> Iterator[Issu
             f"security group in {sg['VpcId']} is not used by any network interface or "
             "launch template and no other group's rules reference it",
         )
+
+
+# A gateway this young may still be waiting for its routes (console or Terraform in progress).
+NAT_MIN_AGE = timedelta(days=1)
+
+
+def _nat_routes(ec2) -> tuple[set[str], set[str]]:
+    """NAT gateway ids named by a route: (in any route table, in a table something uses)."""
+    routed: set[str] = set()
+    in_use: set[str] = set()
+    for page in ec2.get_paginator("describe_route_tables").paginate():
+        for table in page["RouteTables"]:
+            used = any(
+                a.get("Main") or a.get("SubnetId") or a.get("GatewayId")
+                for a in table.get("Associations", [])
+                if a.get("AssociationState", {}).get("State", "associated") == "associated"
+            )
+            for route in table["Routes"]:
+                if nat_id := route.get("NatGatewayId"):
+                    routed.add(nat_id)
+                    if used:
+                        in_use.add(nat_id)
+    return routed, in_use
+
+
+@check("ec2.nat-gateway-unused", "NAT gateways are reached by a route", Severity.LOW)
+def unused_nat_gateways(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """A NAT gateway bills every hour, plus per GB, whether or not anything uses it.
+
+    A cleanup that removes the servers or subnets behind a gateway usually leaves
+    the gateway (and its Elastic IP) running. Flags an available gateway when no
+    route table sends traffic to it, or when the only tables that do are attached
+    to nothing: no subnet, no gateway, and not the VPC's main table. A gateway
+    younger than a day is skipped.
+
+    Use is judged by routes, not by traffic: a gateway that serves private subnets
+    for a rarely-run job can look idle in the metrics for weeks and still be needed.
+
+    Not seen: a route table that is attached to a subnet nothing runs in still counts
+    as use, so an empty stack behind a routed gateway is not reported.
+    """
+    ec2 = session.client("ec2", region_name=region)
+    gateways = [
+        gw
+        for page in ec2.get_paginator("describe_nat_gateways").paginate(
+            Filter=[{"Name": "state", "Values": ["available"]}]
+        )
+        for gw in page["NatGateways"]
+        if gw["State"] == "available"
+    ]
+    if not gateways:
+        return
+    routed, in_use = _nat_routes(ec2)
+    cutoff = _now() - NAT_MIN_AGE
+    for gw in gateways:
+        nat_id = gw["NatGatewayId"]
+        if nat_id in in_use or gw["CreateTime"] > cutoff:
+            continue
+        why = (
+            "the only route tables that point at it are attached to no subnet"
+            if nat_id in routed
+            else "no route table sends traffic to it"
+        )
+        kind = gw.get("ConnectivityType", "public")
+        addresses = [a["PublicIp"] for a in gw.get("NatGatewayAddresses", []) if a.get("PublicIp")]
+        if addresses:
+            end = (
+                f"delete it, then release its Elastic IP ({', '.join(addresses)}); deleting "
+                "the gateway leaves the address allocated and billed"
+            )
+        else:
+            end = "delete it"
+        yield Issue(
+            _label(nat_id, gw.get("Tags")),
+            f"{kind} NAT gateway created {gw['CreateTime'].date().isoformat()}: {why}, yet it "
+            f"is billed per hour and per GB processed; {end}",
+        )
