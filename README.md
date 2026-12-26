@@ -20,6 +20,7 @@ so it is safe to run against production.
 | `ec2.unattached-eip` | low | region | Elastic IPs not attached to anything (billed while idle) |
 | `ec2.unattached-volume` | low | region | EBS volumes in `available` state (billed while idle) |
 | `ec2.security-group-unused` | low | region | Security groups that no network interface, launch template version, launch configuration, ECS service or other group's rule uses: leftovers of old stacks that pile up (`default` groups skipped). Confirm before deleting: an idle VPC Lambda has no network interface |
+| `ec2.nat-gateway-unused` | low | region | Available NAT gateways that no route table sends traffic to, or that only unattached route tables point at (no subnet, no gateway, not the main table). A gateway bills per hour and per GB whether or not it is used; judged by routes, not traffic, and gateways under a day old are skipped |
 | `ec2.snapshot-public` | critical | region | EBS snapshots any AWS account can restore |
 | `ec2.shared-key-pair` | medium | region | one key pair launched on 3+ instances: a shared login that is hard to revoke when someone leaves |
 | `ec2.sg-admin-port-open` | high | region | SSH, RDP or database ports open to `0.0.0.0/0` or `::/0`; **critical** for all-traffic rules |
@@ -170,7 +171,8 @@ about $0.01 for each call, one per scan). The exact calls are:
 `ec2:DescribeRegions`, `ec2:DescribeVolumes`, `ec2:DescribeInstances`, `ec2:DescribeImages`,
 `ec2:GetEbsEncryptionByDefault`, `sts:GetCallerIdentity`, `s3:ListAllMyBuckets`,
 `s3:GetAccountPublicAccessBlock`, `s3:GetBucketPublicAccessBlock`, `s3:GetBucketPolicyStatus`,
-`ec2:DescribeAddresses`, `ec2:DescribeSecurityGroups`, `cloudtrail:DescribeTrails`, `cloudtrail:GetTrailStatus`,
+`ec2:DescribeAddresses`, `ec2:DescribeSecurityGroups`, `ec2:DescribeNatGateways`, `ec2:DescribeRouteTables`,
+`cloudtrail:DescribeTrails`, `cloudtrail:GetTrailStatus`,
 `config:DescribeConfigurationRecorderStatus`, `rds:DescribeDBInstances`, `iam:GetAccountSummary`, `iam:ListUsers`,
 `iam:ListAccessKeys`, `iam:GetAccessKeyLastUsed`, `lambda:ListFunctions`, `lambda:GetFunctionConfiguration`, `lambda:ListAliases`, `lambda:GetFunctionUrlConfig`,
 `lambda:ListEventSourceMappings`,
