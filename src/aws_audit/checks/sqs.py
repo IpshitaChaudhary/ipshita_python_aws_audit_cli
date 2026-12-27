@@ -103,3 +103,99 @@ def dlq_has_messages(session: boto3.Session, region: str) -> Iterator[Issue]:
                 f"{waiting} message(s) in the dead-letter queue; they failed repeatedly "
                 "and nothing will retry them",
             )
+
+
+_FED_BY_LAMBDA = (
+    "an enabled Lambda trigger reads it, so a failing function retries the same messages "
+    "while the backlog grows"
+)
+_FED_BY_OTHER = "if its consumer stops or keeps failing, the backlog grows"
+
+
+def _watched_queues(session: boto3.Session, region: str) -> set[str]:
+    """Names of the queues that any CloudWatch alarm in the region looks at.
+
+    A queue is named either on the alarm itself or, for metric-math alarms, inside
+    one of the metrics the expression reads.
+    """
+    cw = session.client("cloudwatch", region_name=region)
+    watched: set[str] = set()
+    for page in cw.get_paginator("describe_alarms").paginate(AlarmTypes=["MetricAlarm"]):
+        for alarm in page["MetricAlarms"]:
+            metrics = [alarm] + [
+                m.get("MetricStat", {}).get("Metric", {}) for m in alarm.get("Metrics", [])
+            ]
+            for metric in metrics:
+                if metric.get("Namespace") == "AWS/SQS":
+                    watched |= {
+                        d["Value"] for d in metric.get("Dimensions", []) if d["Name"] == "QueueName"
+                    }
+    return watched
+
+
+def _lambda_fed_queues(session: boto3.Session, region: str) -> set[str]:
+    """ARNs of the queues that an enabled Lambda trigger reads."""
+    client = session.client("lambda", region_name=region)
+    pages = client.get_paginator("list_event_source_mappings").paginate()
+    return {
+        m["EventSourceArn"]
+        for page in pages
+        for m in page["EventSourceMappings"]
+        if m.get("EventSourceArn", "").split(":")[2:3] == ["sqs"]
+        and m.get("State") not in ("Disabled", "Disabling")
+    }
+
+
+@check(
+    "sqs.queue-no-backlog-alarm",
+    "SQS queues have a CloudWatch alarm that would notice a growing backlog",
+    Severity.LOW,
+)
+def queue_no_backlog_alarm(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """A queue that grows for days is only noticed if something is watching it.
+
+    When a consumer keeps failing, every message goes back on the queue after its
+    visibility timeout, so the backlog (and the retries it causes) grows quietly
+    until the retention period or the bill says otherwise. The usual alarms are
+    ApproximateAgeOfOldestMessage and ApproximateNumberOfMessagesVisible. Any
+    alarm on one of the queue's own metrics counts, whatever its threshold or
+    actions (see cloudwatch.alarm-no-actions for the latter). Dead-letter queues
+    are skipped, since sqs.dlq-has-messages covers them. Medium when an enabled
+    Lambda trigger reads the queue, because the function can then retry the same
+    failing messages at high concurrency; low otherwise.
+
+    Not seen: alarms built from SEARCH expressions, alarms kept in another
+    (central monitoring) account, and monitoring outside CloudWatch.
+    """
+    sqs = session.client("sqs", region_name=region)
+    urls = [
+        url
+        for page in sqs.get_paginator("list_queues").paginate()
+        for url in page.get("QueueUrls", [])
+    ]
+    attrs = {
+        url: sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["All"])["Attributes"]
+        for url in urls
+    }
+    dlq_arns = {
+        json.loads(a["RedrivePolicy"]).get("deadLetterTargetArn")
+        for a in attrs.values()
+        if "RedrivePolicy" in a
+    }
+    candidates = [url for url in sorted(urls) if attrs[url].get("QueueArn") not in dlq_arns]
+    if not candidates:
+        return
+    watched = _watched_queues(session, region)
+    fed = _lambda_fed_queues(session, region)
+    for url in candidates:
+        name = url.rsplit("/", 1)[-1]
+        if name in watched:
+            continue
+        triggered = attrs[url].get("QueueArn") in fed
+        reader = _FED_BY_LAMBDA if triggered else _FED_BY_OTHER
+        yield Issue(
+            f"sqs/{name}",
+            f"no CloudWatch alarm on this queue; {reader}, and nobody is told. Add an alarm on "
+            "ApproximateAgeOfOldestMessage or ApproximateNumberOfMessagesVisible",
+            Severity.MEDIUM if triggered else None,
+        )
