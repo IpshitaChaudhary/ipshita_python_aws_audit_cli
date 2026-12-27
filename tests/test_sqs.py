@@ -2,7 +2,7 @@ import json
 
 from conftest import REGION
 
-from aws_audit.checks.sqs import no_dead_letter_queue
+from aws_audit.checks.sqs import _queue_attributes, no_dead_letter_queue
 from aws_audit.models import Severity
 
 
@@ -186,3 +186,25 @@ def test_queue_read_by_an_enabled_lambda_trigger_is_medium(aws):
 
 def test_no_queues_means_no_findings(aws):
     assert _issues(aws) == []
+
+
+class _PagedSqs:
+    """Stand-in client whose list_queues answer is split over three pages."""
+
+    def get_paginator(self, operation):
+        assert operation == "list_queues"
+        return self
+
+    def paginate(self):
+        return iter([{"QueueUrls": ["https://sqs/q/a"]}, {"QueueUrls": ["https://sqs/q/b"]}, {}])
+
+    def get_queue_attributes(self, QueueUrl, AttributeNames):
+        return {"Attributes": {"QueueArn": "arn:sqs:" + QueueUrl.rsplit("/", 1)[-1]}}
+
+
+def test_queue_listing_reads_every_page():
+    attrs = _queue_attributes(_PagedSqs())
+    assert {url: a["QueueArn"] for url, a in attrs.items()} == {
+        "https://sqs/q/a": "arn:sqs:a",
+        "https://sqs/q/b": "arn:sqs:b",
+    }

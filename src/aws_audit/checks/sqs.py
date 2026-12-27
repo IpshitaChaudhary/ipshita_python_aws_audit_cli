@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from typing import Any
 
 import boto3
 
@@ -13,7 +14,7 @@ from aws_audit.registry import check
 _RETRY_HINT = "a message that always fails is retried until it expires"
 
 
-def _queue_attributes(sqs) -> dict[str, dict[str, str]]:
+def _queue_attributes(sqs: Any) -> dict[str, dict[str, str]]:
     """Every queue in the region with all of its attributes, keyed by queue URL."""
     urls = [
         url
@@ -51,6 +52,7 @@ def no_dead_letter_queue(session: boto3.Session, region: str) -> Iterator[Issue]
     """
     attrs = _queue_attributes(session.client("sqs", region_name=region))
     dlq_arns = _dlq_arns(attrs)
+    existing_arns = {a.get("QueueArn") for a in attrs.values()}
 
     for url in sorted(attrs):
         a = attrs[url]
@@ -62,7 +64,7 @@ def no_dead_letter_queue(session: boto3.Session, region: str) -> Iterator[Issue]
             continue
         policy = json.loads(a["RedrivePolicy"])
         target = policy.get("deadLetterTargetArn", "")
-        if target not in {x.get("QueueArn") for x in attrs.values()}:
+        if target not in existing_arns:
             yield Issue(
                 f"sqs/{name}",
                 f"dead-letter queue {target.rsplit(':', 1)[-1] or '?'} does not exist "
