@@ -13,6 +13,28 @@ from aws_audit.registry import check
 _RETRY_HINT = "a message that always fails is retried until it expires"
 
 
+def _queue_attributes(sqs) -> dict[str, dict[str, str]]:
+    """Every queue in the region with all of its attributes, keyed by queue URL."""
+    urls = [
+        url
+        for page in sqs.get_paginator("list_queues").paginate()
+        for url in page.get("QueueUrls", [])
+    ]
+    return {
+        url: sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["All"])["Attributes"]
+        for url in urls
+    }
+
+
+def _dlq_arns(attrs: dict[str, dict[str, str]]) -> set[str | None]:
+    """ARNs of the queues that another queue names as its dead-letter queue."""
+    return {
+        json.loads(a["RedrivePolicy"]).get("deadLetterTargetArn")
+        for a in attrs.values()
+        if "RedrivePolicy" in a
+    }
+
+
 @check(
     "sqs.no-dead-letter-queue",
     "SQS queues send failing messages to a dead-letter queue",
@@ -27,22 +49,10 @@ def no_dead_letter_queue(session: boto3.Session, region: str) -> Iterator[Issue]
     retry storm that can take that system down. Queues that are themselves
     the dead-letter queue of another queue are not flagged.
     """
-    sqs = session.client("sqs", region_name=region)
-    urls = [
-        url
-        for page in sqs.get_paginator("list_queues").paginate()
-        for url in page.get("QueueUrls", [])
-    ]
-    attrs = {
-        url: sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["All"])["Attributes"]
-        for url in urls
-    }
-    dlq_arns = set()
-    for a in attrs.values():
-        if "RedrivePolicy" in a:
-            dlq_arns.add(json.loads(a["RedrivePolicy"]).get("deadLetterTargetArn"))
+    attrs = _queue_attributes(session.client("sqs", region_name=region))
+    dlq_arns = _dlq_arns(attrs)
 
-    for url in sorted(urls):
+    for url in sorted(attrs):
         a = attrs[url]
         name = url.rsplit("/", 1)[-1]
         if a.get("QueueArn") in dlq_arns:
@@ -74,22 +84,9 @@ def dlq_has_messages(session: boto3.Session, region: str) -> Iterator[Issue]:
     and are then lost. Having a dead-letter queue (see sqs.no-dead-letter-queue)
     only helps if someone looks at it.
     """
-    sqs = session.client("sqs", region_name=region)
-    urls = [
-        url
-        for page in sqs.get_paginator("list_queues").paginate()
-        for url in page.get("QueueUrls", [])
-    ]
-    attrs = {
-        url: sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["All"])["Attributes"]
-        for url in urls
-    }
-    dlq_arns = {
-        json.loads(a["RedrivePolicy"]).get("deadLetterTargetArn")
-        for a in attrs.values()
-        if "RedrivePolicy" in a
-    }
-    for url in sorted(urls):
+    attrs = _queue_attributes(session.client("sqs", region_name=region))
+    dlq_arns = _dlq_arns(attrs)
+    for url in sorted(attrs):
         a = attrs[url]
         if a.get("QueueArn") not in dlq_arns:
             continue
@@ -167,22 +164,9 @@ def queue_no_backlog_alarm(session: boto3.Session, region: str) -> Iterator[Issu
     Not seen: alarms built from SEARCH expressions, alarms kept in another
     (central monitoring) account, and monitoring outside CloudWatch.
     """
-    sqs = session.client("sqs", region_name=region)
-    urls = [
-        url
-        for page in sqs.get_paginator("list_queues").paginate()
-        for url in page.get("QueueUrls", [])
-    ]
-    attrs = {
-        url: sqs.get_queue_attributes(QueueUrl=url, AttributeNames=["All"])["Attributes"]
-        for url in urls
-    }
-    dlq_arns = {
-        json.loads(a["RedrivePolicy"]).get("deadLetterTargetArn")
-        for a in attrs.values()
-        if "RedrivePolicy" in a
-    }
-    candidates = [url for url in sorted(urls) if attrs[url].get("QueueArn") not in dlq_arns]
+    attrs = _queue_attributes(session.client("sqs", region_name=region))
+    dlq_arns = _dlq_arns(attrs)
+    candidates = [url for url in sorted(attrs) if attrs[url].get("QueueArn") not in dlq_arns]
     if not candidates:
         return
     watched = _watched_queues(session, region)
