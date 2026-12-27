@@ -83,6 +83,14 @@
   serving a rarely-run job can look idle in the metrics and still be needed. Not seen: a route
   table attached to a subnet with nothing in it counts as use. Gateways under a day old are
   skipped. The `SecurityAudit` policy already covers the two calls it needs (`ec2:Describe*`).
+- `sqs.queue-no-backlog-alarm` (low, medium when an enabled Lambda trigger reads the queue): queues
+  that no CloudWatch alarm watches. When a consumer keeps failing, every message returns to the
+  queue and the backlog grows quietly, as in a retry storm that ran for days before anyone
+  noticed. Any alarm on one of the queue's own metrics counts, including metric-math alarms, and
+  its threshold and actions are not judged (`cloudwatch.alarm-no-actions` covers actions).
+  Dead-letter queues are skipped, `sqs.dlq-has-messages` covers them. Not seen: SEARCH-expression
+  alarms, alarms kept in another account and monitoring outside CloudWatch. The `SecurityAudit`
+  policy already covers the calls it needs.
 
 ## 0.7.0 - 2026-12-11
 

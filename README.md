@@ -49,6 +49,7 @@ so it is safe to run against production.
 | `sns.subscription-pending` | medium | region | SNS subscriptions never confirmed; **high** when nobody on the topic is confirmed (alarms reach no one) |
 | `sqs.no-dead-letter-queue` | medium | region | queues with no redrive policy (poison messages retried until they expire); **high** when the configured DLQ was deleted |
 | `sqs.dlq-has-messages` | high | region | Dead-letter queues that hold messages: work that failed repeatedly and that nothing will retry |
+| `sqs.queue-no-backlog-alarm` | low | region | Queues (other than dead-letter queues) that no CloudWatch alarm watches, so a consumer that keeps failing lets the backlog grow for days with nobody told. Medium when an enabled Lambda trigger reads the queue, since the function then retries the same messages at high concurrency |
 | `ecs.agent-disconnected` | high | region | ACTIVE ECS container instances whose agent lost contact: no tasks can be placed or stopped there |
 | `ecs.no-circuit-breaker` | medium | region | Rolling-update ECS services without the deployment circuit breaker (or without rollback), so a broken deploy retries forever |
 | `ecs.single-task-service` | medium | region | Replica ECS services with a desired count of 1, so one task or host failure is an outage (scaled-to-0 and DAEMON services skipped) |
@@ -186,6 +187,7 @@ about $0.01 for each call, one per scan). The exact calls are:
 `ecs:ListClusters`, `ecs:ListServices`, `ecs:DescribeServices`, `ecs:ListContainerInstances`,
 `ecs:DescribeContainerInstances`, `ecs:DescribeTaskDefinition`, `ecs:ListTaskDefinitions`,
 `apprunner:ListServices`, `apprunner:DescribeService`, `apprunner:DescribeAutoScalingConfiguration`,
+`sqs:ListQueues`, `sqs:GetQueueAttributes`, `cloudwatch:DescribeAlarms`,
 `ce:GetSavingsPlansUtilizationDetails`.
 
 ## Development
