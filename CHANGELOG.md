@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-28
+
+Sixteen checks: access that is handed out one user at a time, services with no spare
+capacity or a single instance, task definitions ECS cannot start, load balancers and
+security groups nobody uses, and cost leaks such as an underused Savings Plan or an idle
+NAT gateway. 56 checks in total.
+
 ### Added
 - `iam.user-direct-policy` (low, global): users with managed or inline policies attached directly
   instead of through a group. Access then follows the person, hides from group reviews and is
