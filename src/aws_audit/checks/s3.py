@@ -92,17 +92,14 @@ def public_access(session: boto3.Session, region: str) -> Iterator[Issue]:
                 yield Issue(name, f"Block Public Access is incomplete (off: {', '.join(off)})")
 
 
-def _ownership(s3, bucket: str) -> str | None:
+def _ownership(s3, bucket: str) -> str:
     """Object ownership mode. A bucket with none set uses ObjectWriter, the old default
-    with ACLs on. None when the bucket was deleted after it was listed."""
+    with ACLs on."""
     try:
         rules = s3.get_bucket_ownership_controls(Bucket=bucket)["OwnershipControls"]["Rules"]
     except ClientError as exc:
-        code = _error_code(exc)
-        if code == "OwnershipControlsNotFoundError":
+        if _error_code(exc) == "OwnershipControlsNotFoundError":
             return "ObjectWriter"
-        if code == "NoSuchBucket":
-            return None
         raise
     return rules[0]["ObjectOwnership"] if rules else "ObjectWriter"
 
@@ -125,7 +122,7 @@ def public_acl_risk(session: boto3.Session, region: str) -> Iterator[Issue]:
         if bpa.get("IgnorePublicAcls"):
             continue
         mode = _ownership(s3, name)
-        if mode is None or mode == "BucketOwnerEnforced":
+        if mode == "BucketOwnerEnforced":
             continue  # ACLs are disabled
         if account.get("BlockPublicAcls") or bpa.get("BlockPublicAcls"):
             yield Issue(
