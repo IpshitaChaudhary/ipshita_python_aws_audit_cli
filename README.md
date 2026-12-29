@@ -16,6 +16,7 @@ so it is safe to run against production.
 | `ec2.instance-stopped-long` | low | region | Instances stopped for over 30 days: their volumes still bill and nobody patches them (Auto Scaling warm-pool instances skipped) |
 | `ec2.instance-old-ami` | low | region | Running instances whose base image (AMI) is over two years old or can no longer be found; one line per image with its instances |
 | `s3.public-access` | high | global | Block Public Access gaps; **critical** when a bucket policy is public and not blocked |
+| `s3.public-acl-risk` | high | global | Buckets with ACLs enabled where a public ACL would be served; **medium** when new public ACLs are already rejected |
 | `secretsmanager.secret-unused` | low | region | Secrets not read for 90 days (or never read since creation): leftover live credentials nobody owns that still bill monthly |
 | `ec2.unattached-eip` | low | region | Elastic IPs not attached to anything (billed while idle) |
 | `ec2.unattached-volume` | low | region | EBS volumes in `available` state (billed while idle) |
@@ -165,13 +166,14 @@ Use `--fail-on critical` to only fail on the worst findings, or `--fail-on none`
 
 ## Permissions
 
-The AWS managed policy `SecurityAudit` covers every check except two that need an extra permission:
-`budgets.none-configured` needs `budgets:ViewBudget` and `savingsplans.low-utilization` needs
+The AWS managed policy `SecurityAudit` covers every check except three that need an extra permission:
+`budgets.none-configured` needs `budgets:ViewBudget`, `savingsplans.low-utilization` needs
 `ce:GetSavingsPlansUtilizationDetails` (the managed policy has neither, and Cost Explorer charges
-about $0.01 for each call, one per scan). The exact calls are:
+about $0.01 for each call, one per scan) and `s3.public-acl-risk` needs
+`s3:GetBucketOwnershipControls`. The exact calls are:
 `ec2:DescribeRegions`, `ec2:DescribeVolumes`, `ec2:DescribeInstances`, `ec2:DescribeImages`,
 `ec2:GetEbsEncryptionByDefault`, `sts:GetCallerIdentity`, `s3:ListAllMyBuckets`,
-`s3:GetAccountPublicAccessBlock`, `s3:GetBucketPublicAccessBlock`, `s3:GetBucketPolicyStatus`,
+`s3:GetAccountPublicAccessBlock`, `s3:GetBucketPublicAccessBlock`, `s3:GetBucketPolicyStatus`, `s3:GetBucketOwnershipControls`,
 `ec2:DescribeAddresses`, `ec2:DescribeSecurityGroups`, `ec2:DescribeNatGateways`, `ec2:DescribeRouteTables`,
 `cloudtrail:DescribeTrails`, `cloudtrail:GetTrailStatus`,
 `config:DescribeConfigurationRecorderStatus`, `rds:DescribeDBInstances`, `iam:GetAccountSummary`, `iam:ListUsers`,

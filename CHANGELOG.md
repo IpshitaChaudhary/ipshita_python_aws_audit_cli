@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+- `s3.public-acl-risk` (high, global): buckets that still have ACLs enabled (object ownership
+  `ObjectWriter` or `BucketOwnerPreferred`, or none set) and do not ignore public ACLs. An object
+  uploaded with a public-read ACL is then readable by anyone, whatever the bucket policy says.
+  High when Block Public Access does not reject new public ACLs, medium when it does but
+  `IgnorePublicAcls` is off, so ACLs that already exist are still served. Buckets with
+  `BucketOwnerEnforced` or `IgnorePublicAcls` on (bucket or account) are skipped. Needs
+  `s3:GetBucketOwnershipControls`, which the `SecurityAudit` policy does not include.
+
 ## 0.8.0 - 2026-12-28
 
 Sixteen checks: access that is handed out one user at a time, services with no spare

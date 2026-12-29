@@ -3,7 +3,7 @@ import json
 import pytest
 from conftest import REGION
 
-from aws_audit.checks.s3 import BPA_SETTINGS, public_access
+from aws_audit.checks.s3 import BPA_SETTINGS, public_access, public_acl_risk
 from aws_audit.models import Severity
 
 ALL_ON = {k: True for k in BPA_SETTINGS}
@@ -99,3 +99,47 @@ def test_public_policy_is_critical_unless_restricted(aws, s3):
 
     assert issues["website"].severity is Severity.CRITICAL
     assert issues["restricted"].severity is None  # incomplete BPA only, not public
+
+
+def _ownership(s3, name, mode):
+    s3.put_bucket_ownership_controls(
+        Bucket=name, OwnershipControls={"Rules": [{"ObjectOwnership": mode}]}
+    )
+
+
+def _acl_issues(aws):
+    return _by_resource(public_acl_risk(aws, REGION))
+
+
+def test_acl_risk_high_when_acls_on_and_nothing_blocks_public_acls(aws, s3):
+    _bucket(s3, "legacy-reports")  # no ownership controls set: ObjectWriter, ACLs on
+    issue = _acl_issues(aws)["legacy-reports"]
+    assert issue.severity is Severity.HIGH
+    assert "ObjectWriter" in issue.message
+
+
+def test_acl_risk_ignores_buckets_with_acls_disabled(aws, s3):
+    _bucket(s3, "enforced")
+    _ownership(s3, "enforced", "BucketOwnerEnforced")
+    assert _acl_issues(aws) == {}
+
+
+def test_acl_risk_ignores_bucket_that_ignores_public_acls(aws, s3):
+    _bucket(s3, "ignores", bpa={**ALL_ON, "BlockPublicAcls": False})
+    _ownership(s3, "ignores", "BucketOwnerPreferred")
+    assert _acl_issues(aws) == {}
+
+
+def test_acl_risk_medium_when_new_public_acls_are_rejected(aws, s3):
+    _bucket(s3, "half", bpa={"BlockPublicAcls": True, "IgnorePublicAcls": False})
+    _ownership(s3, "half", "BucketOwnerPreferred")
+    assert _acl_issues(aws)["half"].severity is Severity.MEDIUM
+
+
+def test_acl_risk_account_level_settings_count(aws, s3):
+    _bucket(s3, "acl-one")
+    _bucket(s3, "acl-two")
+    _account_bpa(aws, {"BlockPublicAcls": True})
+    assert {i.severity for i in _acl_issues(aws).values()} == {Severity.MEDIUM}
+    _account_bpa(aws, {"BlockPublicAcls": True, "IgnorePublicAcls": True})
+    assert _acl_issues(aws) == {}
