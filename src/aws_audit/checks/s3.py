@@ -90,3 +90,54 @@ def public_access(session: boto3.Session, region: str) -> Iterator[Issue]:
             off = [k for k in BPA_SETTINGS if not effective.get(k)]
             if off:
                 yield Issue(name, f"Block Public Access is incomplete (off: {', '.join(off)})")
+
+
+def _ownership(s3, bucket: str) -> str | None:
+    """Object ownership mode. A bucket with none set uses ObjectWriter, the old default
+    with ACLs on. None when the bucket was deleted after it was listed."""
+    try:
+        rules = s3.get_bucket_ownership_controls(Bucket=bucket)["OwnershipControls"]["Rules"]
+    except ClientError as exc:
+        code = _error_code(exc)
+        if code == "OwnershipControlsNotFoundError":
+            return "ObjectWriter"
+        if code == "NoSuchBucket":
+            return None
+        raise
+    return rules[0]["ObjectOwnership"] if rules else "ObjectWriter"
+
+
+@check(
+    "s3.public-acl-risk",
+    "S3 buckets with ACLs enabled where a public ACL would take effect",
+    Severity.HIGH,
+    scope="global",
+)
+def public_acl_risk(session: boto3.Session, region: str) -> Iterator[Issue]:
+    account = account_bpa(session, region)
+    if account.get("IgnorePublicAcls"):
+        return  # every bucket ignores public ACLs
+
+    s3 = session.client("s3", region_name=region)
+    for bucket in s3.list_buckets().get("Buckets", []):
+        name = bucket["Name"]
+        bpa = _bucket_bpa(s3, name)
+        if bpa.get("IgnorePublicAcls"):
+            continue
+        mode = _ownership(s3, name)
+        if mode is None or mode == "BucketOwnerEnforced":
+            continue  # ACLs are disabled
+        if account.get("BlockPublicAcls") or bpa.get("BlockPublicAcls"):
+            yield Issue(
+                name,
+                f"ACLs are enabled ({mode}) and IgnorePublicAcls is off: new public ACLs are "
+                "rejected, but any object that already has one is still served",
+                Severity.MEDIUM,
+            )
+        else:
+            yield Issue(
+                name,
+                f"ACLs are enabled ({mode}) and Block Public Access does not stop public "
+                "ACLs: an object uploaded with a public-read ACL is readable by anyone",
+                Severity.HIGH,
+            )
