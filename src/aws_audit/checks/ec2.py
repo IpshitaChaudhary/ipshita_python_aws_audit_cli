@@ -208,8 +208,9 @@ def eip_on_stopped_instance(session: boto3.Session, region: str) -> Iterator[Iss
                     yield Issue(
                         _label(inst["InstanceId"], tags),
                         f"{noun} {', '.join(held)} still attached after "
-                        f"{(_now() - stopped).days} days stopped; billed every hour "
-                        "until the instance runs again or the address is released",
+                        f"{(_now() - stopped).days} days stopped; unlike an auto-assigned "
+                        "address it is kept while the server is off, so it keeps billing; "
+                        "release it if the instance is not coming back",
                     )
 
 

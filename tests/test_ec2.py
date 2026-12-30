@@ -652,6 +652,7 @@ def test_eip_on_long_stopped_instance_is_flagged(aws, monkeypatch):
     assert [i.resource for i in issues] == [f"{iid} (old-api)"]
     assert ip in issues[0].message
     assert "after 10 days stopped" in issues[0].message
+    assert "release it if the instance is not coming back" in issues[0].message
 
 
 def test_eip_on_instance_stopped_for_a_weekend_is_not_flagged(aws, monkeypatch):
