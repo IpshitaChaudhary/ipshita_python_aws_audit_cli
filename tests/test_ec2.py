@@ -606,3 +606,17 @@ def test_new_and_deleted_nat_gateways_are_skipped(aws, monkeypatch):
 
 def test_no_nat_gateways_means_no_findings(aws, monkeypatch):
     assert _nat_issues(aws, monkeypatch) == []
+
+
+def test_stopped_since_reads_the_time_from_the_reason():
+    from datetime import datetime, timezone
+
+    from aws_audit.checks.ec2 import _stopped_since
+
+    inst = {"StateTransitionReason": "User initiated (2026-12-01 08:30:15 GMT)"}
+    assert _stopped_since(inst) == datetime(2026, 12, 1, 8, 30, 15, tzinfo=timezone.utc)
+    # a shutdown from inside the guest carries no time, and a running instance has no reason
+    reason = "Client.InstanceInitiatedShutdown: Instance initiated shutdown"
+    assert _stopped_since({"StateTransitionReason": reason}) is None
+    assert _stopped_since({"StateTransitionReason": ""}) is None
+    assert _stopped_since({}) is None

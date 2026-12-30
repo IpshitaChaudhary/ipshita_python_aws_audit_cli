@@ -33,6 +33,18 @@ def _label(resource_id: str, tags: list[dict] | None) -> str:
     return f"{resource_id} ({name})" if name else resource_id
 
 
+def _stopped_since(inst: dict) -> datetime | None:
+    """When an instance was stopped, read from its state-transition reason.
+
+    EC2 writes "User initiated (2026-01-02 03:04:05 GMT)" there. Returns None when
+    the reason holds no time, for example an instance that was never stopped.
+    """
+    m = _STOP_TIME.search(inst.get("StateTransitionReason", ""))
+    if not m:
+        return None
+    return datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+
+
 @check(
     "ec2.ebs-default-encryption",
     "EBS encryption by default is enabled in the region",
@@ -136,12 +148,9 @@ def instance_stopped_long(session: boto3.Session, region: str) -> Iterator[Issue
                 tags = inst.get("Tags") or []
                 if any(t["Key"] == "aws:autoscaling:groupName" for t in tags):
                     continue
-                m = _STOP_TIME.search(inst.get("StateTransitionReason", ""))
-                if not m:
+                stopped = _stopped_since(inst)
+                if stopped is None:
                     continue
-                stopped = datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").replace(
-                    tzinfo=timezone.utc
-                )
                 if stopped <= cutoff:
                     days = (_now() - stopped).days
                     yield Issue(
