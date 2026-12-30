@@ -620,3 +620,57 @@ def test_stopped_since_reads_the_time_from_the_reason():
     assert _stopped_since({"StateTransitionReason": reason}) is None
     assert _stopped_since({"StateTransitionReason": ""}) is None
     assert _stopped_since({}) is None
+
+
+def _stopped_with_eip(aws, tags=None):
+    """A stopped instance that still holds an Elastic IP; returns (instance id, public ip)."""
+    ec2 = aws.client("ec2", region_name=REGION)
+    kwargs = {"TagSpecifications": [{"ResourceType": "instance", "Tags": tags}]} if tags else {}
+    iid = ec2.run_instances(ImageId=AMI, MinCount=1, MaxCount=1, **kwargs)["Instances"][0][
+        "InstanceId"
+    ]
+    addr = ec2.allocate_address(Domain="vpc")
+    ec2.associate_address(AllocationId=addr["AllocationId"], InstanceId=iid)
+    ec2.stop_instances(InstanceIds=[iid])
+    return iid, addr["PublicIp"]
+
+
+def _days_later(monkeypatch, days):
+    from datetime import datetime, timedelta, timezone
+
+    from aws_audit.checks import ec2 as mod
+
+    later = datetime.now(timezone.utc) + timedelta(days=days)
+    monkeypatch.setattr(mod, "_now", lambda: later)
+    return mod
+
+
+def test_eip_on_long_stopped_instance_is_flagged(aws, monkeypatch):
+    iid, ip = _stopped_with_eip(aws, [{"Key": "Name", "Value": "old-api"}])
+    mod = _days_later(monkeypatch, 10)
+    issues = list(mod.eip_on_stopped_instance(aws, REGION))
+    assert [i.resource for i in issues] == [f"{iid} (old-api)"]
+    assert ip in issues[0].message
+    assert "after 10 days stopped" in issues[0].message
+
+
+def test_eip_on_instance_stopped_for_a_weekend_is_not_flagged(aws, monkeypatch):
+    _stopped_with_eip(aws)
+    mod = _days_later(monkeypatch, 3)  # a long weekend of scheduled stops
+    assert list(mod.eip_on_stopped_instance(aws, REGION)) == []
+
+
+def test_eip_on_running_instance_and_stopped_instance_without_eip_are_ignored(aws, monkeypatch):
+    ec2 = aws.client("ec2", region_name=REGION)
+    running = _instance(ec2, "web")
+    addr = ec2.allocate_address(Domain="vpc")
+    ec2.associate_address(AllocationId=addr["AllocationId"], InstanceId=running)
+    _stopped_instance(aws)  # stopped, but holds no Elastic IP
+    mod = _days_later(monkeypatch, 30)
+    assert list(mod.eip_on_stopped_instance(aws, REGION)) == []
+
+
+def test_eip_on_stopped_scaling_group_instance_is_skipped(aws, monkeypatch):
+    _stopped_with_eip(aws, [{"Key": "aws:autoscaling:groupName", "Value": "warm"}])
+    mod = _days_later(monkeypatch, 30)
+    assert list(mod.eip_on_stopped_instance(aws, REGION)) == []
