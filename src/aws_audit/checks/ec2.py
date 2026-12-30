@@ -161,6 +161,58 @@ def instance_stopped_long(session: boto3.Session, region: str) -> Iterator[Issue
 
 
 # A base image this old has seen years of OS releases and security fixes.
+# Servers stopped on a schedule (nights, weekends) are a normal saving; a week is not.
+EIP_STOPPED_FOR = timedelta(days=7)
+_EIP_CHUNK = 100  # instance ids per describe_instances call
+
+
+@check(
+    "ec2.eip-on-stopped-instance",
+    "Elastic IPs are not held by instances stopped for a week or more",
+    Severity.LOW,
+)
+def eip_on_stopped_instance(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """An Elastic IP keeps billing while the instance it is attached to is off.
+
+    A public IPv4 address that AWS assigned on its own is released when the
+    instance stops; an Elastic IP stays attached and is charged every hour.
+    Only instances stopped for a week or more are flagged, so servers that are
+    stopped each night or weekend are left alone. Auto Scaling instances are
+    skipped, as a warm pool keeps them stopped on purpose.
+    """
+    ec2 = session.client("ec2", region_name=region)
+    ips: dict[str, list[str]] = {}
+    for addr in ec2.describe_addresses()["Addresses"]:
+        if addr.get("InstanceId") and addr.get("PublicIp"):
+            ips.setdefault(addr["InstanceId"], []).append(addr["PublicIp"])
+    ids = sorted(ips)
+    cutoff = _now() - EIP_STOPPED_FOR
+    for start in range(0, len(ids), _EIP_CHUNK):
+        pages = ec2.get_paginator("describe_instances").paginate(
+            Filters=[
+                {"Name": "instance-id", "Values": ids[start : start + _EIP_CHUNK]},
+                {"Name": "instance-state-name", "Values": ["stopped"]},
+            ]
+        )
+        for page in pages:
+            for res in page["Reservations"]:
+                for inst in res["Instances"]:
+                    tags = inst.get("Tags") or []
+                    if any(t["Key"] == "aws:autoscaling:groupName" for t in tags):
+                        continue
+                    stopped = _stopped_since(inst)
+                    if stopped is None or stopped > cutoff:
+                        continue
+                    held = sorted(ips[inst["InstanceId"]])
+                    noun = "Elastic IP" if len(held) == 1 else "Elastic IPs"
+                    yield Issue(
+                        _label(inst["InstanceId"], tags),
+                        f"{noun} {', '.join(held)} still attached after "
+                        f"{(_now() - stopped).days} days stopped; billed every hour "
+                        "until the instance runs again or the address is released",
+                    )
+
+
 AMI_MAX_AGE = timedelta(days=730)
 _AMI_CHUNK = 200  # image ids per describe_images call
 

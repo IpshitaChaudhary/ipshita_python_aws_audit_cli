@@ -14,6 +14,7 @@ so it is safe to run against production.
 | `ec2.ebs-unencrypted-volume` | high | region | unencrypted EBS volumes (size, type, attached instance) |
 | `ec2.imdsv2-not-required` | high | region | instances that still allow IMDSv1 |
 | `ec2.instance-stopped-long` | low | region | Instances stopped for over 30 days: their volumes still bill and nobody patches them (Auto Scaling warm-pool instances skipped) |
+| `ec2.eip-on-stopped-instance` | low | region | Elastic IPs still attached to instances stopped for 7 days or more: the address bills every hour while the server is off (nightly and weekend stops are not flagged; Auto Scaling instances skipped) |
 | `ec2.instance-old-ami` | low | region | Running instances whose base image (AMI) is over two years old or can no longer be found; one line per image with its instances |
 | `s3.public-access` | high | global | Block Public Access gaps; **critical** when a bucket policy is public and not blocked |
 | `s3.public-acl-risk` | high | global | Buckets with ACLs enabled where a public ACL would be served; **medium** when new public ACLs are already rejected |

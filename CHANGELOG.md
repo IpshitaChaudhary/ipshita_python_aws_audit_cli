@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Added
+- `ec2.eip-on-stopped-instance` (low, region): Elastic IPs still attached to an instance that has
+  been stopped for 7 days or more. An address AWS assigned on its own is released at stop, but an
+  Elastic IP stays and is billed every hour. Servers stopped each night or weekend are not
+  flagged, and neither are Auto Scaling instances. It uses only calls the `SecurityAudit` policy
+  already has.
 - `s3.public-acl-risk` (high, global): buckets that still have ACLs enabled (object ownership
   `ObjectWriter` or `BucketOwnerPreferred`, or none set) and do not ignore public ACLs. An object
   uploaded with a public-read ACL is then readable by anyone, whatever the bucket policy says.
