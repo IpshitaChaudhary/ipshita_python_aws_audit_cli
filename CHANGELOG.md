@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Added
+- `ec2.instance-no-iam-profile` (low, region): running instances with no instance profile. Without
+  a role SSM Session Manager cannot reach a server, so people log in over SSH, and anything on it
+  that calls AWS needs access keys stored on its disk. Systems Manager can also manage an instance
+  without a role when Default Host Management Configuration is on; the check does not look at
+  that setting, and its message says so. Instances in an Auto Scaling group are reported once per
+  group, since the fix is a single change in the launch template. It uses only calls the
+  `SecurityAudit` policy already has.
 - `ec2.eip-on-stopped-instance` (low, region): Elastic IPs still attached to an instance that has
   been stopped for 7 days or more. An address AWS assigned on its own is released at stop, but an
   Elastic IP stays and is billed every hour. Servers stopped each night or weekend are not

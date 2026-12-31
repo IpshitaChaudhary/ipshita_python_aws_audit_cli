@@ -13,6 +13,7 @@ so it is safe to run against production.
 | `ec2.ebs-default-encryption` | medium | region | EBS encryption by default is off |
 | `ec2.ebs-unencrypted-volume` | high | region | unencrypted EBS volumes (size, type, attached instance) |
 | `ec2.imdsv2-not-required` | high | region | instances that still allow IMDSv1 |
+| `ec2.instance-no-iam-profile` | low | region | Running instances with no IAM role: SSM Session Manager cannot reach them (unless Default Host Management Configuration is on, which this check does not look at) and any AWS call needs access keys on the disk; Auto Scaling members are reported once per group |
 | `ec2.instance-stopped-long` | low | region | Instances stopped for over 30 days: their volumes still bill and nobody patches them (Auto Scaling warm-pool instances skipped) |
 | `ec2.eip-on-stopped-instance` | low | region | Elastic IPs still attached to instances stopped for 7 days or more: the address bills every hour while the server is off (nightly and weekend stops are not flagged; Auto Scaling instances skipped) |
 | `ec2.instance-old-ami` | low | region | Running instances whose base image (AMI) is over two years old or can no longer be found; one line per image with its instances |

@@ -391,6 +391,57 @@ def shared_key_pairs(session: boto3.Session, region: str) -> Iterator[Issue]:
         )
 
 
+@check(
+    "ec2.instance-no-iam-profile",
+    "Running instances have an IAM role attached",
+    Severity.LOW,
+)
+def instance_no_iam_profile(session: boto3.Session, region: str) -> Iterator[Issue]:
+    """A server with no instance profile usually cannot use SSM Session Manager.
+
+    Without a role the only way in is SSH, and anything on the server that calls AWS needs
+    access keys stored on its disk. Systems Manager can also manage an instance without a role
+    when Default Host Management Configuration is on; this check does not look at that setting,
+    so the message says so. Auto Scaling members are reported once per group, because the fix is
+    one change in the launch template, not one per instance.
+    """
+    ec2 = session.client("ec2", region_name=region)
+    pages = ec2.get_paginator("describe_instances").paginate(
+        Filters=[{"Name": "instance-state-name", "Values": ["running"]}]
+    )
+    by_group: dict[str, int] = {}
+    for page in pages:
+        for reservation in page["Reservations"]:
+            for inst in reservation["Instances"]:
+                if inst.get("IamInstanceProfile"):
+                    continue
+                group = next(
+                    (
+                        t["Value"]
+                        for t in inst.get("Tags") or []
+                        if t["Key"] == "aws:autoscaling:groupName"
+                    ),
+                    None,
+                )
+                if group:
+                    by_group[group] = by_group.get(group, 0) + 1
+                    continue
+                yield Issue(
+                    _label(inst["InstanceId"], inst.get("Tags")),
+                    "no IAM role attached, so SSM Session Manager cannot reach it unless Default "
+                    "Host Management Configuration is on (people log in over SSH instead), and "
+                    "any AWS call from it needs access keys stored on disk",
+                )
+    for group, count in sorted(by_group.items()):
+        noun = "instance has" if count == 1 else "instances have"
+        yield Issue(
+            f"autoscaling-group/{group}",
+            f"{count} running {noun} no IAM role attached; add an instance profile to the "
+            "launch template (SSM Session Manager cannot reach them otherwise, unless Default "
+            "Host Management Configuration is on)",
+        )
+
+
 def _security_groups_in_use(session: boto3.Session, region: str) -> set[str]:
     """Group ids that something depends on, even while it has no network interface.
 
