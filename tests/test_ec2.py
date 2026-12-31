@@ -675,3 +675,61 @@ def test_eip_on_stopped_scaling_group_instance_is_skipped(aws, monkeypatch):
     _stopped_with_eip(aws, [{"Key": "aws:autoscaling:groupName", "Value": "warm"}])
     mod = _days_later(monkeypatch, 30)
     assert list(mod.eip_on_stopped_instance(aws, REGION)) == []
+
+
+def _role_profile(aws, name):
+    iam = aws.client("iam", region_name=REGION)
+    iam.create_role(
+        RoleName=name, AssumeRolePolicyDocument='{"Version": "2012-10-17", "Statement": []}'
+    )
+    iam.create_instance_profile(InstanceProfileName=name)
+    iam.add_role_to_instance_profile(InstanceProfileName=name, RoleName=name)
+
+
+def test_instance_no_iam_profile(aws):
+    from aws_audit.checks.ec2 import instance_no_iam_profile
+
+    ec2 = aws.client("ec2", region_name=REGION)
+    _role_profile(aws, "app-role")
+    ec2.run_instances(ImageId=AMI, MinCount=1, MaxCount=1, IamInstanceProfile={"Name": "app-role"})
+    bare = _instance(ec2, "legacy-admin")
+
+    issues = list(instance_no_iam_profile(aws, REGION))
+    assert [i.resource for i in issues] == [f"{bare} (legacy-admin)"]
+    assert "SSM Session Manager" in issues[0].message
+
+
+def test_instance_no_iam_profile_skips_stopped(aws):
+    from aws_audit.checks.ec2 import instance_no_iam_profile
+
+    ec2 = aws.client("ec2", region_name=REGION)
+    iid = _instance(ec2, "paused")
+    ec2.stop_instances(InstanceIds=[iid])
+    assert list(instance_no_iam_profile(aws, REGION)) == []
+
+
+def test_instance_no_iam_profile_groups_auto_scaling_members():
+    from aws_audit.checks.ec2 import instance_no_iam_profile
+
+    web = [{"Key": "aws:autoscaling:groupName", "Value": "web-asg"}]
+    solo = [{"Key": "aws:autoscaling:groupName", "Value": "solo-asg"}]
+    profile = {"Arn": "arn:aws:iam::111111111111:instance-profile/app"}
+    stub = _StubSession(
+        [
+            {"InstanceId": "i-1", "Tags": web},
+            {"InstanceId": "i-2", "Tags": web},
+            {"InstanceId": "i-3", "Tags": solo},
+            {"InstanceId": "i-4", "Tags": web, "IamInstanceProfile": profile},
+            {"InstanceId": "i-5"},
+        ]
+    )
+
+    issues = list(instance_no_iam_profile(stub, REGION))
+    assert [i.resource for i in issues] == [
+        "i-5",
+        "autoscaling-group/solo-asg",
+        "autoscaling-group/web-asg",
+    ]
+    assert issues[1].message.startswith("1 running instance has no IAM role")
+    assert issues[2].message.startswith("2 running instances have no IAM role")
+    assert stub.filters == [{"Name": "instance-state-name", "Values": ["running"]}]
