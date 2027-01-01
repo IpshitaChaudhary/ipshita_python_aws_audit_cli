@@ -173,6 +173,35 @@ def test_admin_via_group_and_inline(aws_managed_policies):
     assert "inline policy everything" in issues["dave"].message
 
 
+def test_admin_through_a_groups_inline_policy(aws):
+    iam = aws.client("iam", region_name=REGION)
+    iam.create_group(GroupName="ops")
+    iam.put_group_policy(
+        GroupName="ops",
+        PolicyName="everything",
+        PolicyDocument=json.dumps(
+            {
+                "Version": "2012-10-17",
+                "Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}],
+            }
+        ),
+    )
+    iam.create_user(UserName="frank")
+    iam.add_user_to_group(GroupName="ops", UserName="frank")
+
+    issues = list(iam_checks.users_with_admin_access(aws, REGION))
+    assert [i.resource for i in issues] == ["frank"]
+    assert "inline policy everything via group ops" in issues[0].message
+
+
+def test_write_actions_reads_a_single_statement_and_skips_deny():
+    # IAM accepts "Statement" as one object instead of a list
+    single = {"Statement": {"Effect": "Allow", "Action": "s3:PutObject", "Resource": "*"}}
+    deny = {"Statement": [{"Effect": "Deny", "Action": "s3:DeleteBucket", "Resource": "*"}]}
+    assert iam_checks._write_actions(single) == ["s3:PutObject"]
+    assert iam_checks._write_actions(deny) == []
+
+
 def test_grants_admin_ignores_scoped_and_deny():
     scoped = {
         "Statement": [{"Effect": "Allow", "Action": "iam:*", "Resource": "arn:aws:iam::1:role/x"}]
