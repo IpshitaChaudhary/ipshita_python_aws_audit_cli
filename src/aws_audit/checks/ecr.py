@@ -62,7 +62,8 @@ def no_lifecycle_policy(session: boto3.Session, region: str) -> Iterator[Issue]:
                 continue
             yield Issue(
                 name,
-                f"no lifecycle policy and {count} images ({size / _GIB:.1f} GiB), billed every "
-                "month. Add a rule that expires untagged images and keeps only the most "
+                f"no lifecycle policy and {count} images, {size / _GIB:.1f} GiB counted per "
+                "image (layers shared between images are stored and billed once, so the bill "
+                "is lower). Add a rule that expires untagged images and keeps only the most "
                 "recent tagged ones",
             )
