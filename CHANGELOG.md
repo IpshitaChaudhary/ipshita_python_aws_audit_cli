@@ -6,7 +6,8 @@
 - `ecr.no-lifecycle-policy` (low, region): ECR repositories that hold more than 20 images and have
   no lifecycle policy. A pipeline that pushes an image on every deploy fills a repository for ever,
   and storage is billed per GB-month, so old builds nobody will roll back to keep costing money.
-  The message gives the image count and total size. Any lifecycle policy passes; whether its rules
+  The message gives the image count and the sum of the image sizes; layers shared between images
+  are stored once, so the bill is lower than that sum. Any lifecycle policy passes; whether its rules
   actually expire anything is not judged. It uses only calls the `SecurityAudit` policy already
   has.
 - `ec2.instance-no-iam-profile` (low, region): running instances with no instance profile. Without

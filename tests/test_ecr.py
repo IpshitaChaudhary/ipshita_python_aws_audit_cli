@@ -40,6 +40,7 @@ def test_large_repository_without_policy_is_reported(aws):
     assert [i.resource for i in issues] == ["web"]
     assert f"{ecr_checks.MIN_IMAGES + 1} images" in issues[0].message
     assert "no lifecycle policy" in issues[0].message
+    assert "counted per image" in issues[0].message
 
 
 def test_repository_with_policy_passes(aws):
