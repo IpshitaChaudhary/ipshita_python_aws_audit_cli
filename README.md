@@ -68,6 +68,7 @@ so it is safe to run against production.
 | `iam.user-admin-access` | high | global | users with AdministratorAccess / IAMFullAccess (direct, via group or inline `*`); **critical** if the user also has an active access key |
 | `iam.readonly-group-has-write` | high | global | groups named read-only / view / audit that also carry a FullAccess or ReadWrite policy (or inline write actions): the name says one thing, the access says another |
 | `iam.user-direct-policy` | low | global | Users with managed or inline policies attached directly instead of through a group, so access follows the person and hides from group reviews |
+| `ce.anomaly-detection-silent` | low | global | Accounts with no Cost Anomaly Detection monitor, or a monitor that no alert subscription with a subscriber reads: a sudden cost spike is then seen only on the invoice (from a member account a monitor in the management account may not be visible) |
 | `budgets.none-configured` | medium | global | accounts with no AWS Budget at all, so a runaway service is first seen on the monthly invoice |
 | `savingsplans.low-utilization` | medium | global | Savings Plans that used less than 90% of their commitment over the last 30 days: the hourly commitment is billed anyway and cannot be cancelled, so the unused part is money lost until the plan ends |
 
@@ -169,10 +170,11 @@ Use `--fail-on critical` to only fail on the worst findings, or `--fail-on none`
 
 ## Permissions
 
-The AWS managed policy `SecurityAudit` covers every check except three that need an extra permission:
+The AWS managed policy `SecurityAudit` covers every check except four that need an extra permission:
 `budgets.none-configured` needs `budgets:ViewBudget`, `savingsplans.low-utilization` needs
 `ce:GetSavingsPlansUtilizationDetails` (the managed policy has neither, and Cost Explorer charges
-about $0.01 for each call, one per scan) and `s3.public-acl-risk` needs
+about $0.01 for each call, one per scan), `ce.anomaly-detection-silent` needs
+`ce:GetAnomalyMonitors` and `ce:GetAnomalySubscriptions`, and `s3.public-acl-risk` needs
 `s3:GetBucketOwnershipControls`. The exact calls are:
 `ec2:DescribeRegions`, `ec2:DescribeVolumes`, `ec2:DescribeInstances`, `ec2:DescribeImages`,
 `ec2:GetEbsEncryptionByDefault`, `sts:GetCallerIdentity`, `s3:ListAllMyBuckets`,
@@ -194,7 +196,7 @@ about $0.01 for each call, one per scan) and `s3.public-acl-risk` needs
 `apprunner:ListServices`, `apprunner:DescribeService`, `apprunner:DescribeAutoScalingConfiguration`,
 `sqs:ListQueues`, `sqs:GetQueueAttributes`, `cloudwatch:DescribeAlarms`,
 `ecr:DescribeRepositories`, `ecr:GetLifecyclePolicy`, `ecr:DescribeImages`,
-`ce:GetSavingsPlansUtilizationDetails`.
+`ce:GetSavingsPlansUtilizationDetails`, `ce:GetAnomalyMonitors`, `ce:GetAnomalySubscriptions`.
 
 ## Development
 

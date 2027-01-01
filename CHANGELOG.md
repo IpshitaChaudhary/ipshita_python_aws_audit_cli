@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Added
+- `ce.anomaly-detection-silent` (low, global): accounts where Cost Anomaly Detection cannot warn
+  anyone. Either no monitor exists, or a monitor exists but no alert subscription with a
+  subscriber reads it, so the anomalies it finds go nowhere. Both look fine in the console until
+  the invoice arrives. A monitor in an organization's management account can cover a member
+  account without being visible from it, so the no-monitor finding says to check there first.
+  Needs `ce:GetAnomalyMonitors` and `ce:GetAnomalySubscriptions`, which the `SecurityAudit`
+  policy does not include.
 - `ecr.no-lifecycle-policy` (low, region): ECR repositories that hold more than 20 images and have
   no lifecycle policy. A pipeline that pushes an image on every deploy fills a repository for ever,
   and storage is billed per GB-month, so old builds nobody will roll back to keep costing money.
