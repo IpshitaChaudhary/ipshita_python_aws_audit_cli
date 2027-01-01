@@ -9,7 +9,7 @@ from aws_audit.cli import main
 from aws_audit.models import Issue, Severity
 from aws_audit.output import render_json, render_markdown, render_sarif, render_table
 from aws_audit.registry import Check
-from aws_audit.runner import merge_results, run_scan
+from aws_audit.runner import enabled_regions, merge_results, run_scan
 
 
 def _fake(check_id, severity=Severity.MEDIUM, scope="regional", issues=(), error=None):
@@ -77,6 +77,17 @@ def test_runner_regional_global_and_errors():
         ("r.denied", "eu-west-1"),
         ("r.denied", "us-east-1"),
     ]
+
+
+def test_runner_needs_a_region():
+    with pytest.raises(ValueError, match="at least one region"):
+        run_scan(None, [], [_fake("r.one")])
+
+
+def test_enabled_regions_are_sorted_and_include_the_common_ones(aws):
+    regions = enabled_regions(aws)
+    assert regions == sorted(regions)
+    assert {"eu-west-1", "us-east-1"} <= set(regions)
 
 
 def test_render_table_and_json():
@@ -209,6 +220,33 @@ def test_cli_single_profile_failure_is_usage_error(monkeypatch, capsys):
     monkeypatch.setattr(cli.boto3, "Session", _FakeSession)
     assert main(["scan", "--profile", "gone"]) == 2
     assert "gone" in capsys.readouterr().err
+
+
+def test_cli_all_regions_scans_every_enabled_region(monkeypatch, capsys):
+    import aws_audit.cli as cli
+
+    monkeypatch.setattr(cli.boto3, "Session", _FakeSession)
+    monkeypatch.setattr(cli, "enabled_regions", lambda session: ["eu-west-1", "us-east-1"])
+    monkeypatch.setattr(cli, "select_checks", lambda *_: [_fake("r.one", issues=[("vol", "bad")])])
+    code = main(
+        ["scan", "--profile", "dev", "--all-regions", "--format", "json", "--fail-on", "none"]
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert [f["region"] for f in out["findings"]] == ["eu-west-1", "us-east-1"]
+
+
+def test_cli_without_a_region_is_a_usage_error(monkeypatch, capsys):
+    import aws_audit.cli as cli
+
+    class NoRegion(_FakeSession):
+        def __init__(self, profile_name=None):
+            super().__init__(profile_name)
+            self.region_name = None
+
+    monkeypatch.setattr(cli.boto3, "Session", NoRegion)
+    assert main(["scan", "--profile", "dev"]) == 2
+    assert "no region set for profile dev" in capsys.readouterr().err
 
 
 def _two_accounts():
