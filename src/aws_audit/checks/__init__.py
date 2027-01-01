@@ -7,6 +7,7 @@ from aws_audit.checks import (  # noqa: F401
     cloudfront,
     cloudwatch,
     ec2,
+    ecr,
     ecs,
     elbv2,
     iam,

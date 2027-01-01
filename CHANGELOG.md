@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Added
+- `ecr.no-lifecycle-policy` (low, region): ECR repositories that hold more than 20 images and have
+  no lifecycle policy. A pipeline that pushes an image on every deploy fills a repository for ever,
+  and storage is billed per GB-month, so old builds nobody will roll back to keep costing money.
+  The message gives the image count and total size. Any lifecycle policy passes; whether its rules
+  actually expire anything is not judged. It uses only calls the `SecurityAudit` policy already
+  has.
 - `ec2.instance-no-iam-profile` (low, region): running instances with no instance profile. Without
   a role SSM Session Manager cannot reach a server, so people log in over SSH, and anything on it
   that calls AWS needs access keys stored on its disk. Systems Manager can also manage an instance
