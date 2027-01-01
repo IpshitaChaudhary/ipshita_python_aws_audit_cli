@@ -1,3 +1,5 @@
+import pytest
+from botocore.exceptions import ClientError
 from conftest import REGION
 
 from aws_audit.checks.autoscaling import (
@@ -98,6 +100,72 @@ def test_launch_template_allowing_imdsv1_is_flagged(aws):
     issues = list(launch_template_imdsv1(aws, REGION))
     assert sorted(i.resource for i in issues) == ["asg/api", "asg/web"]
     assert "allows IMDSv1" in issues[0].message
+
+
+def _template(aws, name):
+    ec2 = aws.client("ec2", region_name=REGION)
+    return ec2.create_launch_template(
+        LaunchTemplateName=name,
+        LaunchTemplateData={"ImageId": AMI, "InstanceType": "t3.micro"},
+    )["LaunchTemplate"]["LaunchTemplateId"]
+
+
+def test_mixed_instances_group_is_checked_through_its_template(aws):
+    asg = aws.client("autoscaling", region_name=REGION)
+    asg.create_auto_scaling_group(
+        AutoScalingGroupName="mixed",
+        MixedInstancesPolicy={
+            "LaunchTemplate": {
+                "LaunchTemplateSpecification": {
+                    "LaunchTemplateId": _template(aws, "lt-mixed"),
+                    "Version": "$Latest",
+                }
+            }
+        },
+        MinSize=0,
+        MaxSize=1,
+        AvailabilityZones=[f"{REGION}a"],
+    )
+    assert [i.resource for i in launch_template_imdsv1(aws, REGION)] == ["asg/mixed"]
+
+
+def test_group_on_a_launch_configuration_is_skipped(aws):
+    asg = aws.client("autoscaling", region_name=REGION)
+    asg.create_launch_configuration(
+        LaunchConfigurationName="old", ImageId=AMI, InstanceType="t3.micro"
+    )
+    asg.create_auto_scaling_group(
+        AutoScalingGroupName="legacy",
+        LaunchConfigurationName="old",
+        MinSize=0,
+        MaxSize=1,
+        AvailabilityZones=[f"{REGION}a"],
+    )
+    assert list(launch_template_imdsv1(aws, REGION)) == []
+
+
+def test_group_whose_template_was_deleted_is_skipped(aws):
+    _lt_group(aws, "orphan")
+    ec2 = aws.client("ec2", region_name=REGION)
+    ec2.delete_launch_template(LaunchTemplateName="lt-orphan")
+    assert list(launch_template_imdsv1(aws, REGION)) == []
+
+
+def test_unexpected_template_errors_are_not_swallowed(aws):
+    class DenyingEc2:
+        def describe_launch_template_versions(self, **_):
+            error = {"Error": {"Code": "UnauthorizedOperation", "Message": "no"}}
+            raise ClientError(error, "DescribeLaunchTemplateVersions")
+
+    class Session:
+        def client(self, service, region_name=None):
+            if service == "ec2":
+                return DenyingEc2()
+            return aws.client(service, region_name=region_name)
+
+    _lt_group(aws, "web")
+    with pytest.raises(ClientError, match="UnauthorizedOperation"):
+        list(launch_template_imdsv1(Session(), REGION))
 
 
 def test_no_groups_no_issues(aws):
