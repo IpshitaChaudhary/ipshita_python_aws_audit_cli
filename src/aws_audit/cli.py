@@ -10,6 +10,7 @@ import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
 from aws_audit import __version__
+from aws_audit.account import account_id
 from aws_audit.models import CheckError, Severity
 from aws_audit.output import (
     render_checks,
@@ -111,8 +112,7 @@ def _scan(args: argparse.Namespace) -> int:
                 return EXIT_USAGE
             account = ""
             if multi:
-                sts = session.client("sts", region_name=regions[0])
-                account = sts.get_caller_identity()["Account"]
+                account = account_id(session, regions[0])
             results.append(run_scan(session, regions, checks, account=account))
         except (ClientError, BotoCoreError) as exc:
             if not multi:

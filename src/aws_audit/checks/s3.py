@@ -14,6 +14,7 @@ from collections.abc import Iterator
 import boto3
 from botocore.exceptions import ClientError
 
+from aws_audit.account import account_id
 from aws_audit.models import Issue, Severity
 from aws_audit.registry import check
 
@@ -26,10 +27,9 @@ def _error_code(exc: ClientError) -> str:
 
 
 def account_bpa(session: boto3.Session, region: str) -> dict[str, bool]:
-    account_id = session.client("sts", region_name=region).get_caller_identity()["Account"]
     s3control = session.client("s3control", region_name=region)
     try:
-        cfg = s3control.get_public_access_block(AccountId=account_id)
+        cfg = s3control.get_public_access_block(AccountId=account_id(session, region))
     except ClientError as exc:
         if _error_code(exc) == _NO_BPA:
             return {}

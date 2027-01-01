@@ -6,6 +6,7 @@ from collections.abc import Iterator
 
 import boto3
 
+from aws_audit.account import account_id
 from aws_audit.models import Issue, Severity
 from aws_audit.registry import check
 
@@ -25,7 +26,7 @@ def no_budgets(session: boto3.Session, region: str) -> Iterator[Issue]:
     account through a linked-account filter; from the member account it is not
     visible, so check the management account too before acting on this.
     """
-    account = session.client("sts", region_name=region).get_caller_identity()["Account"]
+    account = account_id(session, region)
     budgets = session.client("budgets", region_name=BUDGETS_REGION)
     for page in budgets.get_paginator("describe_budgets").paginate(AccountId=account):
         if page.get("Budgets"):
