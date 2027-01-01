@@ -73,6 +73,51 @@ def test_ecs_service_with_scale_in_paused(aws):
     assert issues[0].message.startswith("scale-in suspended (ecs:service:DesiredCount)")
 
 
+def _ecs_target(aws, suspended):
+    ecs = aws.client("ecs", region_name=REGION)
+    ecs.create_cluster(clusterName="prod")
+    ecs.register_task_definition(
+        family="app", containerDefinitions=[{"name": "app", "image": "nginx", "memory": 128}]
+    )
+    ecs.create_service(cluster="prod", serviceName="api", taskDefinition="app", desiredCount=1)
+    aws.client("application-autoscaling", region_name=REGION).register_scalable_target(
+        ServiceNamespace="ecs",
+        ResourceId="service/prod/api",
+        ScalableDimension="ecs:service:DesiredCount",
+        MinCapacity=2,
+        MaxCapacity=10,
+        SuspendedState=suspended,
+    )
+
+
+def test_ecs_service_with_scale_out_paused_cannot_grow(aws):
+    _ecs_target(aws, {"DynamicScalingOutSuspended": True})
+    issues = list(scaling_suspended(aws, REGION))
+    assert [i.resource for i in issues] == ["ecs/service/prod/api"]
+    assert issues[0].message.startswith("scale-out suspended")
+    assert "cannot grow under load" in issues[0].message
+    assert "never removed" not in issues[0].message  # scale-in is not paused
+
+
+def test_other_application_autoscaling_errors_are_raised(aws):
+    class Denied:
+        def get_paginator(self, name):
+            return self
+
+        def paginate(self, **_):
+            error = {"Error": {"Code": "AccessDeniedException", "Message": "no"}}
+            raise ClientError(error, "DescribeScalableTargets")
+
+    class Session:
+        def client(self, service, region_name=None):
+            if service == "application-autoscaling":
+                return Denied()
+            return aws.client(service, region_name=region_name)
+
+    with pytest.raises(ClientError, match="AccessDeniedException"):
+        list(scaling_suspended(Session(), REGION))
+
+
 def _lt_group(aws, name, metadata=None):
     ec2 = aws.client("ec2", region_name=REGION)
     asg = aws.client("autoscaling", region_name=REGION)
